@@ -135,3 +135,26 @@ describe("parseActivityRef", () => {
     expect(r!.startTime!.toISOString()).toBe("2026-10-01T06:00:00.000Z");
   });
 });
+
+describe("Garmin outage messages", () => {
+  const gatewayPage = '<!DOCTYPE html> <!--[if lt IE 7]> <html class="no-js ie6 oldie" lang="en-US"> <![endif]--> <title>504</title>';
+
+  it("turns a 504 HTML gateway page on the token endpoint into a friendly, retryable error", async () => {
+    const { f, log } = fakeFetch(() => new Response(gatewayPage, { status: 504, headers: { "content-type": "text/html" } }));
+    const client = new GarminPersonalApiClient({ apiKey: "k", tokenStore: new MemTokenStore(), fetchImpl: f, sleep: async () => {}, minIntervalMs: 0, maxRetries: 2 });
+    const err = await client.getAccessToken().catch((e) => e);
+    expect(log).toHaveLength(3);
+    expect(err.retryable).toBe(true);
+    expect(err.status).toBe(504);
+    expect(err.message).toContain("Garmin timed out (HTTP 504)");
+    expect(err.message).not.toContain("<");
+  });
+
+  it("keeps short plain-text detail for other token failures", async () => {
+    const { f } = fakeFetch(() => new Response("Not Acceptable", { status: 406 }));
+    const client = new GarminPersonalApiClient({ apiKey: "k", tokenStore: new MemTokenStore(), fetchImpl: f, sleep: async () => {}, minIntervalMs: 0 });
+    const err = await client.getAccessToken().catch((e) => e);
+    expect(err.message).toBe("Garmin sign-in failed: HTTP 406 (Not Acceptable)");
+    expect(err.retryable).toBe(false);
+  });
+});

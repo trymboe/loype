@@ -93,6 +93,19 @@ export function parseTokenResponse(body: string, now: Date): { accessToken: stri
   return { accessToken: token, expiresAt: exp };
 }
 
+/** Shown to the user when Garmin is down or overloaded; the next sync retries on its own. */
+export function garminBusyMessage(status: number): string {
+  const what = status === 429 ? "is rate-limiting requests" : status === 504 || status === 502 ? "timed out" : "had a server error";
+  return `Garmin ${what} (HTTP ${status}). This is on Garmin's side; Løype will try again on the next sync.`;
+}
+
+/** A short, readable snippet of an error body, or nothing when the body is an HTML error page. */
+export function errorDetail(body: string): string {
+  const t = body.replace(/\s+/g, " ").trim();
+  if (!t || /^<(!doctype|html|\?xml|!--)/i.test(t) || /<html[\s>]/i.test(t)) return "";
+  return t.slice(0, 160);
+}
+
 export class GarminPersonalApiClient {
   private readonly fetch: typeof fetch;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -142,8 +155,9 @@ export class GarminPersonalApiClient {
       throw new GarminAuthError("Garmin rejected the Personal API key (expired, deleted or invalid)", res.status);
     }
     if (!res.ok) {
-      const detail = body.replace(/\s+/g, " ").trim().slice(0, 160);
-      throw new GarminError(`Token request failed: HTTP ${res.status}${detail ? ` (${detail})` : ""}`, res.status, res.status >= 500);
+      if (res.status === 429 || res.status >= 500) throw new GarminError(garminBusyMessage(res.status), res.status, true);
+      const detail = errorDetail(body);
+      throw new GarminError(`Garmin sign-in failed: HTTP ${res.status}${detail ? ` (${detail})` : ""}`, res.status, false);
     }
     const parsed = parseTokenResponse(body, this.now());
     this.token = { ...parsed, keyFingerprint: this.keyFp };
@@ -207,7 +221,8 @@ export class GarminPersonalApiClient {
       }
       if (res.status === 401 || res.status === 403) throw new GarminAuthError(`Garmin denied access to ${path}`, res.status);
       if (res.status === 404) throw new GarminNotFoundError(`Not found: ${path}`, 404);
-      if (!res.ok) throw new GarminError(`Garmin ${path} failed: HTTP ${res.status}`, res.status, res.status === 429 || res.status >= 500);
+      if (res.status === 429 || res.status >= 500) throw new GarminError(garminBusyMessage(res.status), res.status, true);
+      if (!res.ok) throw new GarminError(`Garmin ${path} failed: HTTP ${res.status}`, res.status, false);
       return res;
     }
   }
