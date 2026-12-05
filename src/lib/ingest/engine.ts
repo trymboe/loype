@@ -4,6 +4,7 @@ import { deriveActivity } from "../analytics/summarize";
 import { FitParseError, parseFitActivity } from "../fit/parse";
 import {
   GarminAuthError,
+  GarminError,
   GarminNotFoundError,
   NotFitError,
   type GarminPersonalApiClient,
@@ -53,6 +54,10 @@ export interface ActivitySource {
     count: number;
     /** the provider returned entries older than the range: discovery is complete */
     reachedOlder: boolean;
+    /** set when the normal list call failed and a fallback listing was used */
+    fallback?: string;
+    /** offsets the provider could not list at all (counted in `count`) */
+    unlisted?: number[];
   }>;
   download(externalId: string): Promise<Uint8Array>;
   parse(bytes: Uint8Array): NormalizedActivity;
@@ -62,33 +67,114 @@ export interface ActivitySource {
 export class SourceAuthError extends Error {}
 class StopTick extends Error {}
 
+/** Garmin answered with a 5xx (after the client's own retries). */
+const isGarminServerError = (e: unknown) => e instanceof GarminError && e.status != null && e.status >= 500;
+
+/** Entries probed one at a time per page when Garmin can't return a whole page. */
+export const SINGLE_PROBE_PAGE = 20;
+
 export function garminSource(garmin: GarminLike): ActivitySource {
+  type Page = Awaited<ReturnType<ActivitySource["listPage"]>>;
+
+  const toPage = (entries: unknown[], rangeStart: string | null, rangeEnd: string | null) => {
+    const rangeStartMs = rangeStart ? Date.parse(`${rangeStart}T00:00:00Z`) - 86400_000 : -Infinity;
+    const rangeEndMs = rangeEnd ? Date.parse(`${rangeEnd}T00:00:00Z`) + 2 * 86400_000 : Infinity;
+    const items: DiscoveredItem[] = [];
+    let reachedOlder = false;
+    for (const e of entries) {
+      const ref = parseActivityRef(e);
+      if (!ref) continue;
+      // Defensive: if the API ignores date filters, stop once we are past the range.
+      if (ref.startTime && ref.startTime.getTime() < rangeStartMs) {
+        reachedOlder = true;
+        continue;
+      }
+      if (ref.startTime && ref.startTime.getTime() > rangeEndMs) continue;
+      items.push({
+        externalId: ref.externalId,
+        activityType: ref.type,
+        startTime: ref.startTime,
+        name: ref.name,
+        raw: ref.raw,
+        status: isRunningType(ref.type) ? "discovered" : "skipped_type",
+      });
+    }
+    return { items, reachedOlder };
+  };
+
+  /**
+   * Garmin's list endpoint has been seen to answer HTTP 500 for every request
+   * whose results include one particular activity (an indoor run), which
+   * stalled all syncing for a day. When a page fails with a 5xx:
+   *   1. on the first page, list without date filters and filter here;
+   *   2. otherwise list one entry at a time, so a single entry Garmin can't
+   *      serialise is skipped and everything around it still imports.
+   */
+  async function fallbackPage(offset: number, limit: number, rangeStart: string | null, rangeEnd: string | null, cause: unknown): Promise<Page> {
+    if (offset === 0) {
+      try {
+        const page = await garmin.listActivities({ start: 0, limit }, { maxRetries: 1 });
+        const entries = Array.isArray(page) ? page : [];
+        const { items, reachedOlder } = toPage(entries, rangeStart, rangeEnd);
+        // Only complete if this page reaches back past the range; otherwise offsets would not line up.
+        if (reachedOlder || entries.length < limit) return { items, count: entries.length, reachedOlder: true, fallback: "no-date-filter" };
+      } catch (e) {
+        if (!isGarminServerError(e)) throw e;
+      }
+    }
+    const items: DiscoveredItem[] = [];
+    const unlisted: number[] = [];
+    let count = 0;
+    let reachedEnd = false;
+    let failedInRow = 0;
+    for (let i = 0; i < Math.min(limit, SINGLE_PROBE_PAGE); i++) {
+      let entries: unknown[];
+      try {
+        const page = await garmin.listActivities(
+          { start: offset + i, limit: 1, startDate: rangeStart ?? undefined, endDate: rangeEnd ?? undefined },
+          { maxRetries: 1 },
+        );
+        entries = Array.isArray(page) ? page : [];
+        failedInRow = 0;
+      } catch (e) {
+        if (!isGarminServerError(e)) throw e;
+        unlisted.push(offset + i);
+        count++;
+        // Several failures in a row: Garmin is really down, not choking on one entry.
+        if (++failedInRow >= 3) throw cause;
+        continue;
+      }
+      if (entries.length === 0) {
+        reachedEnd = true;
+        break;
+      }
+      count += entries.length;
+      const p = toPage(entries, rangeStart, rangeEnd);
+      items.push(...p.items);
+      if (p.reachedOlder) {
+        reachedEnd = true;
+        break;
+      }
+    }
+    return { items, count, reachedOlder: reachedEnd, fallback: "one-at-a-time", unlisted };
+  }
+
   return {
     name: "garmin",
     fileExt: "fit",
     async listPage({ offset, limit, rangeStart, rangeEnd }) {
-      const page = await garmin.listActivities({ start: offset, limit, startDate: rangeStart ?? undefined, endDate: rangeEnd ?? undefined });
-      const entries = Array.isArray(page) ? page : [];
-      const rangeStartMs = rangeStart ? Date.parse(`${rangeStart}T00:00:00Z`) - 86400_000 : -Infinity;
-      const items: DiscoveredItem[] = [];
-      let reachedOlder = false;
-      for (const e of entries) {
-        const ref = parseActivityRef(e);
-        if (!ref) continue;
-        // Defensive: if the API ignores date filters, stop once we are past the range.
-        if (ref.startTime && ref.startTime.getTime() < rangeStartMs) {
-          reachedOlder = true;
-          continue;
-        }
-        items.push({
-          externalId: ref.externalId,
-          activityType: ref.type,
-          startTime: ref.startTime,
-          name: ref.name,
-          raw: ref.raw,
-          status: isRunningType(ref.type) ? "discovered" : "skipped_type",
-        });
+      let page: unknown;
+      try {
+        page = await garmin.listActivities(
+          { start: offset, limit, startDate: rangeStart ?? undefined, endDate: rangeEnd ?? undefined },
+          { maxRetries: 1 },
+        );
+      } catch (e) {
+        if (!isGarminServerError(e)) throw e;
+        return fallbackPage(offset, limit, rangeStart, rangeEnd, e);
       }
+      const entries = Array.isArray(page) ? page : [];
+      const { items, reachedOlder } = toPage(entries, rangeStart, rangeEnd);
       return { items, count: entries.length, reachedOlder };
     },
     async download(id) {
@@ -166,8 +252,14 @@ async function discoverPage(ctx: TickContext, job: SyncJob): Promise<boolean> {
     throw e;
   }
   await ctx.repo.insertDiscovered(page.items, job.id);
-  const done = page.count < PAGE_SIZE || page.reachedOlder;
-  job.cursor = { offset: offset + page.count, discoveryDone: done };
+  const done = page.fallback ? page.reachedOlder : page.count < PAGE_SIZE || page.reachedOlder;
+  const unlisted = [...(job.cursor.unlisted ?? []), ...(page.unlisted ?? [])];
+  job.cursor = {
+    offset: offset + page.count,
+    discoveryDone: done,
+    ...(page.fallback ? { listFallback: page.fallback } : {}),
+    ...(unlisted.length ? { unlisted } : {}),
+  };
   await ctx.repo.updateJob(job.id, { cursor: job.cursor, status: done ? "processing" : "discovering" });
   return done;
 }
@@ -226,6 +318,10 @@ export async function processOne(ctx: TickContext, raw: RawSourceRow): Promise<v
   }
 }
 
+export function unlistedMessage(n: number): string {
+  return `Garmin returned a server error for ${n === 1 ? "one activity" : `${n} activities`} in its activity list, so ${n === 1 ? "it was" : "they were"} skipped; everything else synced.`;
+}
+
 export function sanitizeError(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
   // never persist anything that looks like a credential
@@ -272,9 +368,11 @@ export async function runSyncTick(ctx: TickContext, opts: { createIncremental?: 
   if (!job) return { job: null, counters: null, processedThisTick, done: true };
   const counters = await repo.countForJob(job.id, MAX_ATTEMPTS);
   const done = !!job.cursor.discoveryDone && counters.pending === 0;
+  const unlisted = job.cursor.unlisted?.length ?? 0;
   await repo.updateJob(job.id, {
     counters,
     ...(done ? { status: "completed" as const, finished: true } : {}),
+    ...(done ? { lastError: unlisted ? unlistedMessage(unlisted) : null } : {}),
   });
   return { job: { ...job, status: done ? "completed" : job.status }, counters, processedThisTick, done };
 }

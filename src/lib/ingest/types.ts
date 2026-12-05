@@ -24,7 +24,14 @@ export interface SyncJob {
   status: JobStatus;
   rangeStart: string | null; // YYYY-MM-DD
   rangeEnd: string | null;
-  cursor: { offset?: number; discoveryDone?: boolean };
+  cursor: {
+    offset?: number;
+    discoveryDone?: boolean;
+    /** how the last page was listed when the normal call failed (diagnostics) */
+    listFallback?: string;
+    /** list offsets the provider could not return even one at a time */
+    unlisted?: number[];
+  };
   createdAt: Date;
 }
 

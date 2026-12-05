@@ -166,7 +166,7 @@ export class GarminPersonalApiClient {
   }
 
   /** Retries network errors, 429 and 5xx with exponential backoff, honouring Retry-After. */
-  private async withRetries(doFetch: () => Promise<Response>): Promise<Response> {
+  private async withRetries(doFetch: () => Promise<Response>, maxRetries = this.maxRetries): Promise<Response> {
     let attempt = 0;
     for (;;) {
       const wait = this.lastRequestAt + this.minIntervalMs - Date.now();
@@ -182,7 +182,7 @@ export class GarminPersonalApiClient {
       }
       const retryable = err != null || (res != null && (res.status === 429 || res.status >= 500));
       if (!retryable) return res!;
-      if (attempt >= this.maxRetries) {
+      if (attempt >= maxRetries) {
         if (res) return res;
         throw new GarminError(`Network error contacting Garmin: ${String((err as Error)?.message ?? err)}`, undefined, true);
       }
@@ -204,6 +204,7 @@ export class GarminPersonalApiClient {
     path: string,
     params: Record<string, string | number | undefined> = {},
     accept = JSON_ACCEPT,
+    maxRetries?: number,
   ): Promise<Response> {
     const url = new URL(this.baseUrl + path);
     for (const [k, v] of Object.entries(params)) if (v !== undefined) url.searchParams.set(k, String(v));
@@ -212,6 +213,7 @@ export class GarminPersonalApiClient {
       const token = await this.getAccessToken();
       const res = await this.withRetries(() =>
         this.fetch(url, { headers: { Authorization: `Bearer ${token}`, Accept: accept } }),
+        maxRetries,
       );
       if (res.status === 401 && !reauthed) {
         reauthed = true;
@@ -227,8 +229,12 @@ export class GarminPersonalApiClient {
     }
   }
 
-  async getJson<T = unknown>(path: string, params?: Record<string, string | number | undefined>): Promise<T> {
-    const res = await this.request(path, params);
+  async getJson<T = unknown>(
+    path: string,
+    params?: Record<string, string | number | undefined>,
+    opts: { maxRetries?: number } = {},
+  ): Promise<T> {
+    const res = await this.request(path, params, JSON_ACCEPT, opts.maxRetries);
     const text = await res.text();
     if (!text) return null as T;
     try {
@@ -238,9 +244,12 @@ export class GarminPersonalApiClient {
     }
   }
 
-  /** One page of the activity list. Dates are YYYY-MM-DD. */
-  listActivities(p: { start: number; limit: number; startDate?: string; endDate?: string }) {
-    return this.getJson<unknown[]>("/activitylist-service/activities/search/activities", p);
+  /**
+   * One page of the activity list. Dates are YYYY-MM-DD. `maxRetries` overrides
+   * the client default, so fallback probes don't spend a minute on each 5xx.
+   */
+  listActivities(p: { start: number; limit: number; startDate?: string; endDate?: string }, opts: { maxRetries?: number } = {}) {
+    return this.getJson<unknown[]>("/activitylist-service/activities/search/activities", p, opts);
   }
 
   getActivity(activityId: string) {
