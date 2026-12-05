@@ -171,3 +171,17 @@ describe("Garmin token endpoint server errors", () => {
     expect(log.every((l) => l.url === GARMIN_TOKEN_URL)).toBe(true);
   });
 });
+
+describe("Garmin token request variants", () => {
+  it("retries the exchange with alternative request shapes after an HTTP 500 and uses the one that works", async () => {
+    const { f, log } = fakeFetch((url, init) => {
+      if (url !== GARMIN_TOKEN_URL) return Response.json([]);
+      const ua = new Headers(init?.headers).get("user-agent");
+      return ua?.startsWith("python-requests") ? new Response(jwt(nowS + 24 * 3600)) : new Response("", { status: 500 });
+    });
+    const c = new GarminPersonalApiClient({ ...opts(f), maxRetries: 0 });
+    await expect(c.getAccessToken()).resolves.toMatch(/^eyJ/);
+    const tokenCalls = log.filter((l) => l.url === GARMIN_TOKEN_URL);
+    expect(tokenCalls).toHaveLength(2);
+  });
+});
