@@ -34,8 +34,8 @@ export class GarminNotFoundError extends GarminError {}
 export class GarminTokenServerError extends GarminError {}
 
 /** Shown when Garmin keeps failing to issue an access token for the saved key. */
-export function garminTokenServerMessage(status: number): string {
-  return `Garmin couldn't issue an access token for your Personal API key (HTTP ${status}). If this lasts more than a few hours, create a new key in Garmin Connect and paste it under More → Integrations.`;
+export function garminTokenServerMessage(status: number, detail = ""): string {
+  return `Garmin couldn't issue an access token for your Personal API key (HTTP ${status}${detail ? `: ${detail}` : ""}). If this lasts more than a few hours, create a new key in Garmin Connect and paste it under More → Integrations.`;
 }
 
 export interface CachedToken {
@@ -163,9 +163,17 @@ export class GarminPersonalApiClient {
     }
     if (!res.ok) {
       // 502/504 are gateway timeouts (Garmin busy); other 5xx stop every sync and may mean Garmin no longer accepts the key.
+      {
+        // Diagnostics: Garmin's body and request id are the only clue to why the exchange fails.
+        const headers: Record<string, string> = {};
+        res.headers.forEach((v, k) => {
+          if (/request|trace|correlation|server|content-type|date/i.test(k)) headers[k] = v;
+        });
+        console.error("[garmin] token exchange failed", res.status, JSON.stringify(headers), body.replace(/\s+/g, " ").slice(0, 500));
+      }
       if (res.status >= 500)
         throw new GarminTokenServerError(
-          res.status === 502 || res.status === 504 ? garminBusyMessage(res.status) : garminTokenServerMessage(res.status),
+          res.status === 502 || res.status === 504 ? garminBusyMessage(res.status) : garminTokenServerMessage(res.status, errorDetail(body)),
           res.status,
           true,
         );
