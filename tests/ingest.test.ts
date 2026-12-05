@@ -162,3 +162,79 @@ describe("incremental sync", () => {
     expect(repo.raws.some((x) => x.status === "duplicate")).toBe(true);
   });
 });
+
+describe("Garmin activity list server errors", () => {
+  /** Garmin answers 500 for any list call whose results would include a poisoned activity. */
+  function poisoned(acts: FakeActivity[], opts: { poisonIds?: number[]; failWithDates?: boolean; allDown?: boolean } = {}) {
+    const { g, calls } = fakeGarmin(acts);
+    const inner = g.listActivities.bind(g);
+    const wrapped: GarminLike = {
+      ...g,
+      async listActivities(p, o) {
+        if (opts.allDown) throw new GarminError("Garmin had a server error (HTTP 500).", 500, true);
+        if (opts.failWithDates && p.startDate) throw new GarminError("HTTP 500", 500, true);
+        const page = (await inner(p, o)) as { activityId: number }[];
+        if (page.some((e) => opts.poisonIds?.includes(e.activityId))) throw new GarminError("HTTP 500", 500, true);
+        return page;
+      },
+    };
+    return { g: wrapped, calls };
+  }
+
+  it("skips an activity Garmin can't list and imports the rest", async () => {
+    const repo = new MemoryIngestRepo();
+    const { g } = poisoned(
+      [
+        { id: 1, start: day(1) },
+        { id: 2, start: day(2), type: "treadmill_running" },
+        { id: 3, start: day(3) },
+      ],
+      { poisonIds: [3] },
+    );
+    await startHistoricalImport(repo, "2026-09-01", NOW);
+    const r = await runSyncTick(ctx(repo, g));
+    expect(r.done).toBe(true);
+    expect(repo.activities).toHaveLength(2);
+    expect(repo.raws.map((x) => x.externalId).sort()).toEqual(["1", "2"]);
+    const job = repo.jobs[0];
+    expect(job.status).toBe("completed");
+    expect(job.cursor.unlisted).toEqual([0]);
+    expect(job.lastError).toMatch(/one activity/);
+  });
+
+  it("completes when the only activity in range can't be listed", async () => {
+    const repo = new MemoryIngestRepo();
+    const { g } = poisoned([{ id: 7, start: day(3) }], { poisonIds: [7] });
+    await startHistoricalImport(repo, "2026-09-01", NOW);
+    const r = await runSyncTick(ctx(repo, g));
+    expect(r.done).toBe(true);
+    expect(repo.jobs[0].cursor.unlisted).toEqual([0]);
+  });
+
+  it("falls back to an unfiltered list when only date-filtered calls fail", async () => {
+    const repo = new MemoryIngestRepo();
+    const { g } = poisoned(
+      [
+        { id: 1, start: day(1) },
+        { id: 2, start: day(20), type: "indoor_running" },
+      ],
+      { failWithDates: true },
+    );
+    const job = await repo.createJob("incremental", "2026-10-15", "2026-11-02");
+    expect(job.status).toBe("queued");
+    const r = await runSyncTick(ctx(repo, g));
+    expect(r.done).toBe(true);
+    // only the run inside the job's range
+    expect(repo.raws.map((x) => x.externalId)).toEqual(["2"]);
+    expect(repo.activities).toHaveLength(1);
+    expect(repo.jobs[0].cursor.listFallback).toBe("no-date-filter");
+  });
+
+  it("still fails the tick when Garmin is down for every call", async () => {
+    const repo = new MemoryIngestRepo();
+    const { g } = poisoned([{ id: 1, start: day(1) }], { allDown: true });
+    await startHistoricalImport(repo, "2026-09-01", NOW);
+    await expect(runSyncTick(ctx(repo, g))).rejects.toThrow(/HTTP 500/);
+    expect(repo.jobs[0].status).not.toBe("completed");
+  });
+});
