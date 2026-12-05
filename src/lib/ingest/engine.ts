@@ -6,6 +6,7 @@ import {
   GarminAuthError,
   GarminError,
   GarminNotFoundError,
+  GarminTokenServerError,
   NotFitError,
   type GarminPersonalApiClient,
 } from "../integrations/garmin/client";
@@ -68,7 +69,8 @@ export class SourceAuthError extends Error {}
 class StopTick extends Error {}
 
 /** Garmin answered with a 5xx (after the client's own retries). */
-const isGarminServerError = (e: unknown) => e instanceof GarminError && e.status != null && e.status >= 500;
+const isGarminServerError = (e: unknown) =>
+  e instanceof GarminError && !(e instanceof GarminTokenServerError) && e.status != null && e.status >= 500;
 
 /** Entries probed one at a time per page when Garmin can't return a whole page. */
 export const SINGLE_PROBE_PAGE = 20;

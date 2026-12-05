@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { runSyncTick, startHistoricalImport, ensureIncrementalJob, MAX_ATTEMPTS, type GarminLike } from "@/lib/ingest/engine";
 import { MemoryIngestRepo } from "@/lib/ingest/memory-repo";
-import { GarminAuthError, GarminError, GarminNotFoundError } from "@/lib/integrations/garmin/client";
+import { GarminAuthError, GarminError, GarminNotFoundError, GarminTokenServerError } from "@/lib/integrations/garmin/client";
 import { buildFit } from "./fit-builder";
 
 interface FakeActivity {
@@ -236,5 +236,22 @@ describe("Garmin activity list server errors", () => {
     await startHistoricalImport(repo, "2026-09-01", NOW);
     await expect(runSyncTick(ctx(repo, g))).rejects.toThrow(/HTTP 500/);
     expect(repo.jobs[0].status).not.toBe("completed");
+  });
+
+  it("does not probe the list one by one when Garmin can't issue a token", async () => {
+    const repo = new MemoryIngestRepo();
+    let calls = 0;
+    const g: GarminLike = {
+      async listActivities() {
+        calls++;
+        throw new GarminTokenServerError("Garmin couldn't issue an access token (HTTP 500).", 500, true);
+      },
+      async downloadOriginalFit() {
+        throw new Error("unreachable");
+      },
+    };
+    await startHistoricalImport(repo, "2026-09-01", NOW);
+    await expect(runSyncTick(ctx(repo, g))).rejects.toThrow(/access token/);
+    expect(calls).toBe(1);
   });
 });
