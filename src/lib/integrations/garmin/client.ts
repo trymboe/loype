@@ -68,6 +68,13 @@ export interface GarminClientOptions {
   deadline?: number;
 }
 
+/** Extra headers tried, in order, when the plain token request gets HTTP 500. */
+export const TOKEN_REQUEST_VARIANTS: Record<string, string>[] = [
+  { "User-Agent": "python-requests/2.32.3", "Accept-Encoding": "gzip, deflate", Connection: "keep-alive" },
+  { "User-Agent": "python-requests/2.32.3", "Accept-Encoding": "gzip, deflate", "Content-Type": "application/x-www-form-urlencoded" },
+  { "User-Agent": "loype/1.0 (personal running coach)", "Content-Type": "text/plain" },
+];
+
 const TOKEN_MIN_REMAINING_MS = 60 * 60 * 1000;
 
 /** Decode a JWT's `exp` claim without verifying (Garmin verifies it, we only schedule renewal). */
@@ -148,7 +155,7 @@ export class GarminPersonalApiClient {
         return stored!.accessToken;
       }
     }
-    const res = await this.withRetries(() =>
+    let res = await this.withRetries(() =>
       this.fetch(GARMIN_TOKEN_URL, {
         method: "POST",
         // Match Garmin's official client exactly: the endpoint answers with a plain-text JWT
@@ -156,6 +163,30 @@ export class GarminPersonalApiClient {
         headers: { Authorization: `ApiKey ${this.opts.apiKey}`, Accept: "*/*" },
       }),
     );
+    // Since 2026-12-04 the exchange answers a bare HTTP 500 from Løype (two different keys).
+    // Try the request shaped like Garmin's Python client sends it, and log what each shape gets.
+    if (res.status === 500) {
+      for (const [i, extra] of TOKEN_REQUEST_VARIANTS.entries()) {
+        await this.sleep(this.minIntervalMs);
+        this.requestCount++;
+        let alt: Response;
+        try {
+          alt = await this.fetch(GARMIN_TOKEN_URL, {
+            method: "POST",
+            headers: { Authorization: `ApiKey ${this.opts.apiKey}`, Accept: "*/*", ...extra },
+            body: "",
+          });
+        } catch (e) {
+          console.error(`[garmin] token variant ${i + 1} network error`, String((e as Error)?.message ?? e));
+          continue;
+        }
+        console.error(`[garmin] token variant ${i + 1} -> HTTP ${alt.status}`);
+        if (alt.status !== 500) {
+          res = alt;
+          break;
+        }
+      }
+    }
     const body = await res.text();
     if (res.status === 401 || res.status === 403) {
       await this.opts.tokenStore.clear();
