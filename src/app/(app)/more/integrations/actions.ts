@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createAdminClient, getSessionUser } from "@/lib/db/server";
-import { GarminAuthError } from "@/lib/integrations/garmin/client";
+import { GarminAuthError, GarminTokenServerError } from "@/lib/integrations/garmin/client";
 import { buildGarminClient, saveGarminApiKey } from "@/lib/ingest/service";
 
 const KeyForm = z.object({
@@ -28,7 +28,12 @@ export async function connectGarmin(_prev: KeyState, form: FormData): Promise<Ke
     const client = await buildGarminClient(db, user.id);
     await client!.getAccessToken(true);
   } catch (e) {
-    const msg = e instanceof GarminAuthError ? "Garmin rejected this key. Check that you copied it completely." : "Saved, but Garmin couldn't be reached to verify it. Try syncing in a minute.";
+    const msg =
+      e instanceof GarminAuthError
+        ? "Garmin rejected this key. Check that you copied it completely."
+        : e instanceof GarminTokenServerError
+          ? `Saved, but ${e.message.charAt(0).toLowerCase()}${e.message.slice(1)}`
+          : "Saved, but Garmin couldn't be reached to verify it. Try syncing in a minute.";
     await db.from("integrations").update({ status: e instanceof GarminAuthError ? "needs_reauth" : "error", last_error: msg }).eq("user_id", user.id).eq("provider", "garmin");
     revalidatePath("/more/integrations");
     revalidatePath("/welcome");
