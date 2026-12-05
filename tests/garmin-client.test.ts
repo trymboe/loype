@@ -4,6 +4,7 @@ import {
   GARMIN_TOKEN_URL,
   GarminAuthError,
   GarminPersonalApiClient,
+  GarminTokenServerError,
   extractFit,
   parseTokenResponse,
   type CachedToken,
@@ -156,5 +157,17 @@ describe("Garmin outage messages", () => {
     const err = await client.getAccessToken().catch((e) => e);
     expect(err.message).toBe("Garmin sign-in failed: HTTP 406 (Not Acceptable)");
     expect(err.retryable).toBe(false);
+  });
+});
+
+describe("Garmin token endpoint server errors", () => {
+  it("says the token exchange failed and suggests a new key, without blaming the data call", async () => {
+    const { f, log } = fakeFetch((url) => (url === GARMIN_TOKEN_URL ? new Response("oops", { status: 500 }) : Response.json([])));
+    const c = new GarminPersonalApiClient({ ...opts(f), maxRetries: 1 });
+    const err = await c.listActivities({ start: 0, limit: 1 }).catch((e) => e);
+    expect(err).toBeInstanceOf(GarminTokenServerError);
+    expect(err.message).toMatch(/access token.*HTTP 500.*new key/);
+    // the activity list was never called
+    expect(log.every((l) => l.url === GARMIN_TOKEN_URL)).toBe(true);
   });
 });

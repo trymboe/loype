@@ -30,6 +30,13 @@ export class GarminError extends Error {
 }
 export class GarminAuthError extends GarminError {}
 export class GarminNotFoundError extends GarminError {}
+/** The key-for-token exchange failed with a 5xx: data calls can't even start. */
+export class GarminTokenServerError extends GarminError {}
+
+/** Shown when Garmin keeps failing to issue an access token for the saved key. */
+export function garminTokenServerMessage(status: number): string {
+  return `Garmin couldn't issue an access token for your Personal API key (HTTP ${status}). If this lasts more than a few hours, create a new key in Garmin Connect and paste it under More → Integrations.`;
+}
 
 export interface CachedToken {
   accessToken: string;
@@ -155,7 +162,14 @@ export class GarminPersonalApiClient {
       throw new GarminAuthError("Garmin rejected the Personal API key (expired, deleted or invalid)", res.status);
     }
     if (!res.ok) {
-      if (res.status === 429 || res.status >= 500) throw new GarminError(garminBusyMessage(res.status), res.status, true);
+      // 502/504 are gateway timeouts (Garmin busy); other 5xx stop every sync and may mean Garmin no longer accepts the key.
+      if (res.status >= 500)
+        throw new GarminTokenServerError(
+          res.status === 502 || res.status === 504 ? garminBusyMessage(res.status) : garminTokenServerMessage(res.status),
+          res.status,
+          true,
+        );
+      if (res.status === 429) throw new GarminError(garminBusyMessage(res.status), res.status, true);
       const detail = errorDetail(body);
       throw new GarminError(`Garmin sign-in failed: HTTP ${res.status}${detail ? ` (${detail})` : ""}`, res.status, false);
     }
