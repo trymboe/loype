@@ -161,12 +161,12 @@ describe("Garmin outage messages", () => {
 });
 
 describe("Garmin token endpoint server errors", () => {
-  it("says the token exchange failed and suggests a new key, without blaming the data call", async () => {
+  it("says the token exchange failed, without blaming the data call", async () => {
     const { f, log } = fakeFetch((url) => (url === GARMIN_TOKEN_URL ? new Response("oops", { status: 500 }) : Response.json([])));
     const c = new GarminPersonalApiClient({ ...opts(f), maxRetries: 1 });
     const err = await c.listActivities({ start: 0, limit: 1 }).catch((e) => e);
     expect(err).toBeInstanceOf(GarminTokenServerError);
-    expect(err.message).toMatch(/access token.*HTTP 500.*new key/);
+    expect(err.message).toMatch(/access token.*HTTP 500.*Garmin's side/);
     // the activity list was never called
     expect(log.every((l) => l.url === GARMIN_TOKEN_URL)).toBe(true);
   });

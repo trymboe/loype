@@ -35,7 +35,7 @@ export class GarminTokenServerError extends GarminError {}
 
 /** Shown when Garmin keeps failing to issue an access token for the saved key. */
 export function garminTokenServerMessage(status: number, detail = ""): string {
-  return `Garmin couldn't issue an access token for your Personal API key (HTTP ${status}${detail ? `: ${detail}` : ""}). If this lasts more than a few hours, create a new key in Garmin Connect and paste it under More → Integrations.`;
+  return `Garmin couldn't issue an access token for your Personal API key (HTTP ${status}${detail ? `: ${detail}` : ""}). This is on Garmin's side, and a new key doesn't help; Løype keeps retrying on every sync.`;
 }
 
 export interface CachedToken {
