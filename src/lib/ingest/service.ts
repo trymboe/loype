@@ -11,6 +11,7 @@ import { isoDate, runSyncTick, startHistoricalImport, type TickResult } from "./
 import { SupabaseIngestRepo } from "./supabase-repo";
 import { syncWellness, type WellnessResult } from "./wellness";
 import { stravaTick } from "./strava-service";
+import { intervalsActivityTick } from "./intervals-activity-service";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -116,10 +117,17 @@ export async function syncTickForUser(
     opts.only === "garmin"
       ? { configured: false }
       : await stravaTick(db, userId, tz, { deadline, createIncremental: opts.createIncremental, historicalFrom: opts.historicalFrom });
+  // Garmin's API failing (not a bad key): pull the same watch recordings via Intervals.icu instead.
+  const intervalsOut: UserTickOutcome =
+    garminOut.configured && garminOut.error && !garminOut.authError
+      ? await intervalsActivityTick(db, userId, tz, { deadline, createIncremental: opts.createIncremental })
+      : { configured: false };
   if (!garminOut.configured && !stravaOut.configured) return { configured: false };
 
-  const parts = [garminOut.configured ? garminOut : null, stravaOut.configured ? stravaOut : null].filter((x): x is UserTickOutcome => x != null);
-  const label = (o: UserTickOutcome) => (o === garminOut ? "Garmin" : "Strava");
+  const parts = [garminOut.configured ? garminOut : null, stravaOut.configured ? stravaOut : null, intervalsOut.configured ? intervalsOut : null].filter(
+    (x): x is UserTickOutcome => x != null,
+  );
+  const label = (o: UserTickOutcome) => (o === garminOut ? "Garmin" : o === intervalsOut ? "Intervals.icu" : "Strava");
   const sumCounters = parts.every((p) => !p.counters)
     ? null
     : parts.reduce(
@@ -136,7 +144,7 @@ export async function syncTickForUser(
   const anyImportDone = parts.some((p) => p.done);
   const result: UserTickOutcome = {
     configured: true,
-    job: garminOut.job ?? stravaOut.job,
+    job: garminOut.job ?? stravaOut.job ?? intervalsOut.job,
     counters: sumCounters,
     processedThisTick: parts.reduce((n, p) => n + (p.processedThisTick ?? 0), 0),
     done,
