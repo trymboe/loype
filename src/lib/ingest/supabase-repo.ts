@@ -61,7 +61,7 @@ export class SupabaseIngestRepo implements IngestRepo {
     private readonly db: SupabaseClient,
     private readonly userId: string,
     private readonly timezone = "Europe/Oslo",
-    private readonly provider: "garmin" | "upload" | "strava" = "garmin",
+    private readonly provider: "garmin" | "upload" | "strava" | "intervals_icu" = "garmin",
   ) {}
 
   async getActiveJob() {
