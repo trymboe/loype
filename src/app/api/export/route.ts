@@ -22,6 +22,11 @@ export async function GET() {
     race_courses: "id",
     shoes: "id",
     coach_checkins: "activity_id",
+    custom_exercises: "id",
+    strength_programs: "id",
+    strength_routines: "id",
+    strength_sessions: "id",
+    strength_sets: "id",
   };
   const out: Record<string, unknown> = { exportedAt: new Date().toISOString() };
   try {

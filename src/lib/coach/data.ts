@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { addDaysIso } from "../dates";
 import { fetchAll } from "../db/paginate";
 import type { Step, WorkoutType } from "../planning/types";
+import { strengthSnapshot } from "../strength/coach";
 import { renderSnapshot, weeklyTotals, type MetricPoint, type RouteRow, type RunRow, type SnapshotInput, type WorkoutRow } from "./format";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -169,7 +170,9 @@ export async function buildSnapshot(db: SupabaseClient, userId: string, today: s
     routes,
     wellness: (wellnessRes.data ?? []).map((w: any) => ({ date: w.calendar_date, metric: w.metric, value: w.value })),
   };
-  return renderSnapshot(input);
+  // strength sits next to the running; never let it break the coach
+  const strength = await strengthSnapshot(db, userId, today).catch(() => "");
+  return renderSnapshot(input) + strength;
 }
 
 /** The athlete's saved routes, favourites first, with the upcoming workouts they're linked to. */

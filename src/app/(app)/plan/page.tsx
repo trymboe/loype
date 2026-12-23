@@ -1,8 +1,8 @@
 import Link from "@/components/link";
 import { plannedMinutes } from "@/lib/planning/week-total";
 import clsx from "clsx";
-import { Check, ChevronDown, ChevronRight, Flag, History, Lock, Minus, Target, X } from "lucide-react";
-import { Badge, Card, CardHeader, PageHeader, Stat } from "@/components/ui";
+import { Check, ChevronDown, ChevronRight, Dumbbell, Flag, History, Lock, Minus, Target, X } from "lucide-react";
+import { Badge, ButtonLink, Card, CardHeader, EmptyState, PageHeader, Stat } from "@/components/ui";
 import { ProposalCard, type ProposalRow } from "@/components/plan/proposal-card";
 import { PlanForm } from "./plan-form";
 import { AddTimeTrial } from "./add-time-trial";
@@ -18,6 +18,8 @@ import { GOAL_LABEL, PHASE_LABEL, isHard, type Baseline, type Phase, type PlanWe
 import { fmtTime } from "@/lib/analytics/fitness/estimate";
 import { formatPace } from "@/lib/units";
 import { userTimezone } from "@/lib/user-tz";
+import { StrengthPlanRow, type StrengthRowData } from "@/components/strength/plan-rows";
+import { loadModes, sessionsBetween, syncStrengthSchedule } from "@/lib/strength/service";
 
 export const metadata = { title: "Plan" };
 export const dynamic = "force-dynamic";
@@ -36,8 +38,14 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
   } catch {
     // the page still shows the plan; the next sync retries
   }
+  // strength sessions follow the running plan, so place them after its maintenance
+  await syncStrengthSchedule(admin, user.id, today).catch(() => undefined);
   const plan = await activePlan(admin, user.id);
-  if (!plan) return <NoPlan userId={user.id} today={today} />;
+  const modes = await loadModes(admin, user.id);
+  // a hidden running plan is kept, but the page shows strength only
+  if (!plan || !modes.running) return <NoPlan userId={user.id} today={today} />;
+  const planEnd = addDaysIso((plan.weeks as PlanWeek[]).at(-1)!.start, 6);
+  const strength = modes.strength ? ((await sessionsBetween(admin, user.id, (plan.weeks as PlanWeek[])[0]?.start ?? today, planEnd)) as StrengthRowData[]) : [];
 
   const db = await createUserClient();
   const [{ data: workouts }, { data: proposals }, { data: acts }] = await Promise.all([
@@ -70,6 +78,7 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
       (p.rule === "A" || (p.changes as { date: string }[]).some((c) => c.date >= today)),
   );
   const todays = ws.filter((w) => w.date === today && w.type !== "rest");
+  const todaysStrength = strength.filter((s) => s.date === today && s.status !== "skipped");
   const hasTimeTrial = ws.some((w) => w.type === "time_trial" && (w.status === "completed" || (w.status === "planned" && w.date >= today)));
 
   // projection: as stored at plan start, and re-projected from today's fitness
@@ -97,6 +106,11 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
         title="Plan"
         action={
           <div className="mb-1 flex gap-1.5">
+            {modes.strength && (
+              <Link href="/strength" className="chip max-sm:hidden" aria-label="Strength">
+                <Dumbbell size={14} /> Strength
+              </Link>
+            )}
             <Link href="/plan/history" className="chip" aria-label="Plan history">
               <History size={14} /> History
             </Link>
@@ -145,11 +159,14 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
           )}
         </Card>
 
-        {todays.length > 0 && (
+        {(todays.length > 0 || todaysStrength.length > 0) && (
           <Card>
             <CardHeader title="Today" className="mb-1" />
             {todays.map((w) => (
               <WorkoutRow key={w.id} w={w} today={today} big />
+            ))}
+            {todaysStrength.map((s) => (
+              <StrengthPlanRow key={s.id} s={s} today={today} big />
             ))}
           </Card>
         )}
@@ -167,11 +184,25 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
           {!hasTimeTrial && <AddTimeTrial planId={plan.id} />}
         </div>
 
-        {view === "month" && <PlanMonth workouts={ws} today={today} first={weeks[0].start} last={addDaysIso(weeks.at(-1)!.start, 6)} />}
+        {view === "month" && (
+          <PlanMonth
+            workouts={[
+              ...ws,
+              ...strength.map((s) => ({ id: s.id, date: s.date, type: "strength", title: s.title, duration_s: 0, status: s.status === "planned" && s.date < today ? "missed" : s.status, locked: false, kind: "strength" as const })),
+            ]}
+            today={today}
+            first={weeks[0].start}
+            last={planEnd}
+          />
+        )}
 
         {view === "list" && weeks.map((wk) => {
           const end = addDaysIso(wk.start, 6);
           const items = ws.filter((w) => w.date >= wk.start && w.date <= end);
+          const lifts = strength.filter((s) => s.date >= wk.start && s.date <= end);
+          const rows = [...items.map((w) => ({ date: w.date, run: w as any, lift: null as StrengthRowData | null })), ...lifts.map((s) => ({ date: s.date, run: null as any, lift: s }))].sort(
+            (a, b) => a.date.localeCompare(b.date) || Number(!!a.lift) - Number(!!b.lift),
+          );
           const isCurrent = wk.start === thisWeek;
           const past = end < today;
           const planned = plannedMinutes(items);
@@ -190,7 +221,10 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
                     <span className="font-normal text-muted">{formatDay(wk.start, { day: "numeric", month: "short" })}</span>
                     {isCurrent && <Badge tone="accent">This week</Badge>}
                   </div>
-                  <div className="mt-0.5 truncate text-xs text-muted">{wk.note || PHASE_LABEL[wk.phase]}</div>
+                  <div className="mt-0.5 truncate text-xs text-muted">
+                    {lifts.filter((s) => s.status !== "skipped").length > 0 && <span className="text-strength">{lifts.filter((s) => s.status !== "skipped").length} strength · </span>}
+                    {wk.note || PHASE_LABEL[wk.phase]}
+                  </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2.5 text-right">
                   <span className="inline-flex items-center gap-1.5 text-xs text-muted" title={PHASE_LABEL[wk.phase]}>
@@ -208,10 +242,8 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
                 </div>
               </summary>
               <ul className="divide-hairline mt-3 border-t border-[var(--hairline)]">
-                {items.map((w) => (
-                  <li key={w.id}>
-                    <WorkoutRow w={w} today={today} />
-                  </li>
+                {rows.map((r) => (
+                  <li key={r.lift ? `s-${r.lift.id}` : r.run.id}>{r.lift ? <StrengthPlanRow s={r.lift} today={today} /> : <WorkoutRow w={r.run} today={today} />}</li>
                 ))}
               </ul>
             </details>
@@ -315,18 +347,59 @@ function PhaseBar({ weeks, current }: { weeks: PlanWeek[]; current: string }) {
 }
 
 async function NoPlan({ userId, today }: { userId: string; today: string }) {
-  const baseline = await loadBaseline(createAdminClient(), userId, today);
-  const defaults = await defaultsFor(userId, today, baseline);
+  const admin = createAdminClient();
+  const modes = await loadModes(admin, userId);
+  const monday = weekStart(today);
+  const lifts = modes.strength ? ((await sessionsBetween(admin, userId, monday, addDaysIso(monday, 7 * 6 - 1))) as StrengthRowData[]) : [];
+  const baseline = modes.running ? await loadBaseline(admin, userId, today) : null;
+  const defaults = baseline ? await defaultsFor(userId, today, baseline) : null;
+  const weeks = [...new Set(lifts.map((s) => weekStart(s.date)))].sort();
   return (
     <>
-      <PageHeader title="Plan" />
+      <PageHeader
+        title="Plan"
+        action={
+          modes.strength ? (
+            <Link href="/strength" className="chip mb-1">
+              <Dumbbell size={14} /> Strength
+            </Link>
+          ) : undefined
+        }
+      />
       <div className="stagger space-y-3">
-        <BaselineCard b={baseline} />
-        <Card>
-          <PlanForm defaults={defaults} />
-        </Card>
+        {weeks.map((wk) => (
+          <Card key={wk} className={clsx("px-4 py-3.5", wk === monday && "relative overflow-hidden")}>
+            {wk === monday && <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-strength" />}
+            <div className="flex items-center gap-2 text-[0.9375rem] font-semibold">
+              Week of {formatDay(wk, { day: "numeric", month: "short" })}
+              {wk === monday && <Badge tone="accent">This week</Badge>}
+            </div>
+            <ul className="divide-hairline mt-2 border-t border-[var(--hairline)]">
+              {lifts
+                .filter((s) => weekStart(s.date) === wk)
+                .map((s) => (
+                  <li key={s.id}>
+                    <StrengthPlanRow s={s} today={today} />
+                  </li>
+                ))}
+            </ul>
+          </Card>
+        ))}
+        {modes.strength && !lifts.length && (
+          <EmptyState title="No strength sessions planned" icon={<Dumbbell size={22} />} action={<ButtonLink href="/strength/program">Create a strength program</ButtonLink>}>
+            A program puts strength sessions on this plan{modes.running ? ", fitted around your runs once you have a running plan" : ""}.
+          </EmptyState>
+        )}
+        {modes.running && baseline && defaults && (
+          <>
+            <h2 className="section-title px-1 pt-3">Running plan</h2>
+            <BaselineCard b={baseline} />
+            <Card>
+              <PlanForm defaults={defaults} />
+            </Card>
+          </>
+        )}
       </div>
     </>
   );
 }
-

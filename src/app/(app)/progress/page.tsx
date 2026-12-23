@@ -13,18 +13,48 @@ import { recomputeFitness } from "@/lib/fitness/service";
 import { addDaysIso, todayIn } from "@/lib/dates";
 import { userTimezone } from "@/lib/user-tz";
 import { formatKm } from "@/lib/units";
+import Link from "@/components/link";
+import { StrengthProgress } from "@/components/strength/strength-progress";
+import { loadModes } from "@/lib/strength/service";
 
 export const metadata = { title: "Progress" };
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-export default async function ProgressPage() {
+function ViewSwitch({ view }: { view: "running" | "strength" }) {
+  return (
+    <div className="seg mb-1" role="group" aria-label="Progress view">
+      {(["running", "strength"] as const).map((v) => (
+        <Link key={v} href={`/progress?view=${v}`} aria-pressed={view === v} scroll={false} replace>
+          {v === "running" ? "Running" : "Strength"}
+        </Link>
+      ))}
+    </div>
+  );
+}
+
+export default async function ProgressPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
   const today = todayIn(await userTimezone());
+  const user = await getSessionUser();
+  const modes = user ? await loadModes(createAdminClient(), user.id) : null;
+  const both = !!modes?.running && !!modes?.strength;
+  const asked = (await searchParams).view;
+  // opens on your main focus; the switch picks the other
+  const view = asked === "strength" || (modes && !modes.running) || (asked !== "running" && modes?.focus === "strength") ? "strength" : "running";
+  const switcher = both ? <ViewSwitch view={view} /> : undefined;
+  if (view === "strength" && user && modes) {
+    return (
+      <>
+        <PageHeader title="Progress" action={switcher} />
+        <StrengthProgress userId={user.id} today={today} unit={modes.unit} />
+      </>
+    );
+  }
   const acts = await activitiesSince(addDaysIso(today, -730));
   if (acts.length === 0) {
     return (
       <>
-        <PageHeader title="Progress" />
+        <PageHeader title="Progress" action={switcher} />
         <EmptyState icon={<LineChart size={22} />} title="Nothing to chart yet" action={<ButtonLink href="/more/integrations">Import history</ButtonLink>} />
       </>
     );
@@ -51,7 +81,7 @@ export default async function ProgressPage() {
 
   return (
     <>
-      <PageHeader title="Progress" />
+      <PageHeader title="Progress" action={switcher} />
       <ChartRangeProvider today={today}>
       <div className="stagger space-y-3">
         <PayingOffCard payoff={motivation.payoff} />

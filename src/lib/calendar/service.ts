@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { addDaysIso, todayIn } from "../dates";
 import { fetchAll } from "../db/paginate";
 import { GOAL_LABEL, type GoalKind } from "../planning/types";
+import { readModes } from "../strength/modes";
 import { buildCalendar, type FeedRace, type FeedWorkout } from "./ical";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -70,14 +71,15 @@ export async function renderFeed(db: SupabaseClient, token: string, appUrl: stri
   const { data: feed } = await db.from("calendar_feeds").select("*").eq("token", token).maybeSingle();
   if (!feed) return null;
   const userId: string = feed.user_id;
-  const { data: profile } = await db.from("athlete_profile").select("timezone").eq("user_id", userId).maybeSingle();
+  const { data: profile } = await db.from("athlete_profile").select("timezone, preferences").eq("user_id", userId).maybeSingle();
+  const modes = readModes(profile?.preferences); // training types that are turned off stay out of the calendar
   const tz = feed.timezone ?? profile?.timezone ?? "Europe/Oslo";
   const from = addDaysIso(todayIn(tz, now), -28);
 
   const { data: plan } = await db.from("training_plans").select("id, goal_id").eq("user_id", userId).eq("status", "active").maybeSingle();
   let workouts: FeedWorkout[] = [];
   const races: FeedRace[] = [];
-  if (plan) {
+  if (plan && modes.running) {
     const rows = await fetchAll<any>((a, b) =>
       db
         .from("planned_workouts")
@@ -113,6 +115,29 @@ export async function renderFeed(db: SupabaseClient, token: string, appUrl: stri
         targetTimeS: goal.target_time_s,
       });
     }
+  }
+  // strength sessions share the calendar; planned ones without a time default to 45 minutes
+  const lifts = modes.strength
+    ? await fetchAll<any>((a, b) =>
+        db.from("strength_sessions").select("id, date, title, status, note, duration_s, updated_at").eq("user_id", userId).gte("date", from).order("date").order("id").range(a, b),
+      )
+    : [];
+  for (const s of lifts) {
+    workouts.push({
+      id: s.id,
+      date: s.date,
+      type: "strength",
+      title: s.title,
+      objective: s.note ?? "",
+      why: "",
+      steps: [],
+      durationS: s.duration_s ?? 45 * 60,
+      distanceM: null,
+      key: false,
+      status: s.status,
+      updatedAt: s.updated_at,
+      path: `/strength/sessions/${s.id}`,
+    });
   }
   // best effort; never fail the feed over bookkeeping
   await db.from("calendar_feeds").update({ last_fetched_at: now.toISOString() }).eq("user_id", userId);

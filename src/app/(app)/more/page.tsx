@@ -1,10 +1,13 @@
 import Link from "@/components/link";
-import { BookOpen, CalendarDays, ChevronRight, Compass, Download, Footprints, HeartPulse, KeyRound, Link2, LogOut, Trash2 } from "lucide-react";
+import { BookOpen, CalendarDays, ChevronRight, Compass, Download, Dumbbell, Footprints, HeartPulse, KeyRound, Link2, LogOut, Map as MapIcon, Trash2 } from "lucide-react";
 import { IconTile, PageHeader } from "@/components/ui";
+import { createUserClient } from "@/lib/db/server";
+import { readModes } from "@/lib/strength/modes";
 
 export const metadata = { title: "More" };
 
 const ROWS = [
+  { href: "/more/training", icon: Dumbbell, color: "var(--strength)", label: "Training types and units" },
   { href: "/more/integrations", icon: Link2, color: "var(--pace)", label: "Integrations" },
   { href: "/more/profile", icon: HeartPulse, color: "var(--hr)", label: "Athlete profile" },
   { href: "/more/shoes", icon: Footprints, color: "var(--long)", label: "Shoes" },
@@ -16,12 +19,16 @@ const ROWS = [
   { href: "/more/data", icon: Trash2, color: "var(--danger)", label: "Delete my data" },
 ];
 
-export default function MorePage() {
+export default async function MorePage() {
+  const db = await createUserClient();
+  const { data } = await db.from("athlete_profile").select("preferences").maybeSingle();
+  // with strength on, Routes gives its tab to Strength on phones and lives here instead
+  const rows = readModes(data?.preferences).strength ? [{ href: "/routes", icon: MapIcon, color: "var(--good)", label: "Routes", download: false }, ...ROWS] : ROWS;
   return (
     <>
       <PageHeader title="More" />
       <div className="card rise divide-hairline overflow-hidden">
-        {ROWS.map(({ href, icon: Icon, color, label, download }) => {
+        {rows.map(({ href, icon: Icon, color, label, download }) => {
           const inner = (
             <>
               <IconTile color={color}>

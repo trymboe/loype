@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import clsx from "clsx";
 import { ChevronLeft, ChevronRight, GripVertical } from "lucide-react";
 import { editWorkoutAction } from "@/app/(app)/plan/actions";
+import { editSessionAction } from "@/app/(app)/strength/actions";
 
 export interface MonthWorkout {
   id: string;
@@ -15,6 +16,8 @@ export interface MonthWorkout {
   duration_s: number;
   status: string;
   locked: boolean;
+  /** a strength session (moves through the strength actions, opens its own page) */
+  kind?: "strength";
 }
 
 const HARD = new Set(["threshold", "tempo", "vo2max", "repetitions", "hills", "race_pace", "race", "time_trial"]);
@@ -35,6 +38,7 @@ const shiftMonth = (s: string, n: number) => {
 };
 
 function chipClass(w: MonthWorkout) {
+  if (w.kind === "strength") return w.status === "completed" ? "bg-strength text-bg" : w.status === "missed" ? "bg-danger/12 text-danger" : w.status === "skipped" ? "bg-surface-2 text-muted line-through" : "bg-strength/15 text-strength";
   if (w.status === "completed") return "bg-good/15 text-good";
   if (w.status === "missed") return "bg-danger/12 text-danger";
   if (w.status === "skipped") return "bg-surface-2 text-muted line-through";
@@ -46,7 +50,8 @@ function chipClass(w: MonthWorkout) {
 
 const CODE: Record<string, string> = { easy: "E", recovery: "R", strides: "E", long: "L", progressive_long: "L", threshold: "T", tempo: "T", vo2max: "I", repetitions: "Rep", hills: "H", race_pace: "RP", time_trial: "TT" };
 /** compact label that fits a phone-width day cell: type code + minutes */
-const short = (w: MonthWorkout) => (w.type === "race" ? "Race" : `${CODE[w.type] ?? ""} ${Math.round(w.duration_s / 60)}′`.trim());
+const short = (w: MonthWorkout) => (w.kind === "strength" ? "S" : w.type === "race" ? "Race" : `${CODE[w.type] ?? ""} ${Math.round(w.duration_s / 60)}′`.trim());
+const hrefFor = (w: MonthWorkout) => (w.kind === "strength" ? `/strength/sessions/${w.id}` : `/plan/workouts/${w.id}`);
 
 /**
  * Month calendar of the plan. Drag a planned session onto another day to move
@@ -83,6 +88,15 @@ export function PlanMonth({ workouts, today, first, last }: { workouts: MonthWor
     start(async () => {
       setError(null);
       moveShown({ id, date });
+      if (workouts.find((w) => w.id === id)?.kind === "strength") {
+        const fd = new FormData();
+        fd.set("id", id);
+        fd.set("op", "move");
+        fd.set("date", date);
+        await editSessionAction(fd);
+        router.refresh();
+        return;
+      }
       const fd = new FormData();
       fd.set("id", id);
       fd.set("op", "move");
@@ -181,7 +195,7 @@ export function PlanMonth({ workouts, today, first, last }: { workouts: MonthWor
                   return (
                     <Link
                       key={w.id}
-                      href={`/plan/workouts/${w.id}`}
+                      href={hrefFor(w)}
                       draggable={false}
                       onClick={(e) => (hold.current?.moved || drag) && e.preventDefault()}
                       onPointerDown={(e) => onPointerDown(e, w)}
@@ -216,7 +230,7 @@ export function PlanMonth({ workouts, today, first, last }: { workouts: MonthWor
           {short(dragged)}
         </div>
       )}
-      <p className="mt-3 text-xs leading-relaxed text-muted">E easy · L long · T tempo · I intervals · RP race pace · H hills</p>
+      <p className="mt-3 text-xs leading-relaxed text-muted">E easy · L long · T tempo · I intervals · RP race pace · H hills · S strength</p>
       {busy && !pendingMove && <p className="mt-2 text-xs text-muted">Moving…</p>}
       {error && <p className="mt-2 text-sm text-danger">{error}</p>}
       {pendingMove && (
