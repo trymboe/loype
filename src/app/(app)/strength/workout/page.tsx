@@ -27,11 +27,14 @@ export default async function WorkoutPage({ searchParams }: { searchParams: Prom
   let sessionId: string | null = null;
   let routineId: string | null = null;
   let note: string | null = null;
+  let date = today;
 
   if (sp.session && uuid.test(sp.session)) {
     const { data: s } = await db.from("strength_sessions").select("*").eq("id", sp.session).eq("user_id", user.id).maybeSingle();
     if (!s) redirect("/strength");
-    if (s.status === "completed") redirect(`/strength/sessions/${s.id}`);
+    if (s.status === "completed" && !s.watch_only) redirect(`/strength/sessions/${s.id}`);
+    // recorded on the watch only: log the sets now, on the day it happened
+    if (s.watch_only) date = s.date;
     const sp2 = await sessionPlan(db, user.id, s);
     plan = sp2.exercises;
     modifier = sp2.modifier;
@@ -64,7 +67,7 @@ export default async function WorkoutPage({ searchParams }: { searchParams: Prom
       <Logger
         draftKey={sessionId ? `session:${sessionId}` : routineId ? `routine:${routineId}` : "empty"}
         title={title}
-        date={today}
+        date={date}
         sessionId={sessionId}
         routineId={routineId}
         initial={initial}

@@ -7,6 +7,7 @@ import { createAdminClient, getSessionUser } from "@/lib/db/server";
 import { todayIn } from "@/lib/dates";
 import { userTimezone } from "@/lib/user-tz";
 import { updatePreferences } from "@/lib/onboarding/facts";
+import { refit } from "@/lib/strength/refit";
 import { archiveProgram, activeProgram, createProgram, finishWorkout, syncStrengthSchedule } from "@/lib/strength/service";
 import { EQUIPMENT, MUSCLES, PATTERNS, SET_KINDS, TRACKING, type ProgramConfig } from "@/lib/strength/types";
 
@@ -118,6 +119,7 @@ export async function createProgramAction(_: ProgramFormState, form: FormData): 
     await createProgram(db, u.id, cfg, today);
     const focus = form.get("focus");
     await updatePreferences(db, u.id, { training: { strength: true, ...(focus === "running" || focus === "balanced" || focus === "strength" ? { focus } : {}) } });
+    await refit(db, u.id, today);
   } catch (e) {
     return { error: e instanceof Error ? e.message : "Could not create the program" };
   }
@@ -129,7 +131,11 @@ export async function endProgramAction() {
   const u = await user();
   const db = createAdminClient();
   const prog = await activeProgram(db, u.id);
-  if (prog) await archiveProgram(db, u.id, prog.id, todayIn(await userTimezone()), true);
+  const today = todayIn(await userTimezone());
+  if (prog) {
+    await archiveProgram(db, u.id, prog.id, today, true);
+    await refit(db, u.id, today);
+  }
   refresh();
   redirect("/strength");
 }
@@ -314,8 +320,8 @@ export async function saveModesAction(_: ModesState, form: FormData): Promise<Mo
   if (!parsed.data.running && !parsed.data.strength) return { error: "Keep at least one kind of training on." };
   const db = createAdminClient();
   await updatePreferences(db, u.id, { training: parsed.data });
-  // a new focus changes which days lifting gets
-  await syncStrengthSchedule(db, u.id, todayIn(await userTimezone())).catch(() => undefined);
+  // a new focus changes who gives way
+  await refit(db, u.id, todayIn(await userTimezone()));
   revalidatePath("/", "layout");
   return { saved: true };
 }

@@ -55,3 +55,8 @@ export function isRunningType(type: string | null): boolean {
   if (!type) return true; // unknown type: download and let the FIT sport decide
   return RUNNING_TYPES.has(type) || type.includes("run");
 }
+
+/** Strength recordings, as each provider names them. Imported into the strength log, not as runs. */
+export const STRENGTH_TYPES = ["strength_training", "WeightTraining"];
+
+export const isStrengthType = (type: string | null): boolean => !!type && STRENGTH_TYPES.includes(type);

@@ -5,6 +5,7 @@ import { addDaysIso } from "../dates";
 import { fetchAll } from "../db/paginate";
 import { extractFeatures, FEATURES_VERSION, type RunFeatures } from "../analytics/fitness/features";
 import { retrospectiveDates, runModel, snapshotsFrom, type ModelInput, type ModelOutput, type OtherActivity } from "../analytics/fitness/model";
+import { isStrengthType } from "../integrations/garmin/summary";
 import { MODEL_VERSION, type RunClass, type RunRecord } from "../analytics/fitness/scoring";
 import { PACE_BASIS_VERSION } from "../analytics/fitness/estimate";
 
@@ -67,7 +68,7 @@ export async function recomputeFitness(db: SupabaseClient, userId: string, asOf:
   const pending = acts.filter((a) => !featById.has(a.id)).length;
 
   // 2. inputs
-  const [{ data: profile }, wellness, others, { data: timeTrials }] = await Promise.all([
+  const [{ data: profile }, wellness, others, { data: timeTrials }, lifts] = await Promise.all([
     db.from("athlete_profile").select("max_hr, max_hr_source, resting_hr, resting_hr_source, birth_year, sex").eq("user_id", userId).maybeSingle(),
     fetchAll<any>((from, to) =>
       db
@@ -83,14 +84,24 @@ export async function recomputeFitness(db: SupabaseClient, userId: string, asOf:
     fetchAll<any>((from, to) =>
       db
         .from("raw_activity_sources")
-        .select("id, activity_type, start_time, summary")
+        .select("id, activity_type, start_time, summary, status")
         .eq("user_id", userId)
-        .eq("status", "skipped_type")
+        .in("status", ["skipped_type", "discovered", "downloaded", "failed", "unavailable"])
         .order("start_time")
         .range(from, to),
     ),
     // runs linked to a planned time trial count as races
     db.from("planned_workouts").select("activity_id").eq("user_id", userId).eq("type", "time_trial"),
+    fetchAll<any>((from, to) =>
+      db
+        .from("strength_sessions")
+        .select("id, date, duration_s, watch_duration_s, watch_started_at, avg_hr, rpe")
+        .eq("user_id", userId)
+        .eq("status", "completed")
+        .order("date")
+        .order("id")
+        .range(from, to),
+    ),
   ]);
   const ttRuns = new Set((timeTrials ?? []).map((t: any) => t.activity_id).filter(Boolean));
 
@@ -109,7 +120,12 @@ export async function recomputeFitness(db: SupabaseClient, userId: string, asOf:
     classificationOverride: (a.classification_override as RunClass | null) ?? null,
     ...(ttRuns.has(a.id) ? { plannedTimeTrial: true } : {}),
   }));
+  // strength workouts count from the strength log; a recording that couldn't be imported still counts from its summary
+  const recorded = lifts.filter((l) => l.watch_started_at).map((l) => Date.parse(l.watch_started_at));
+  const inLog = (start: string) => recorded.some((t) => Math.abs(t - Date.parse(start)) < 120_000);
+  const strengthActs: OtherActivity[] = lifts.map((l) => ({ id: l.id, date: l.date, type: "strength", strength: true, durationS: num(l.watch_duration_s) ?? num(l.duration_s), avgHr: num(l.avg_hr), rpe: num(l.rpe) }));
   const otherActs: OtherActivity[] = others
+    .filter((o) => (isStrengthType(o.activity_type) ? !!o.start_time && !inLog(o.start_time) : o.status === "skipped_type"))
     .map((o) => {
       const s = o.summary ?? {};
       const local = typeof s.startTimeLocal === "string" ? s.startTimeLocal.slice(0, 10) : o.start_time?.slice(0, 10);
@@ -126,12 +142,12 @@ export async function recomputeFitness(db: SupabaseClient, userId: string, asOf:
     asOf,
     profile: profile ?? null,
     runs,
-    others: otherActs,
+    others: [...otherActs, ...strengthActs],
     wellness: wellness.map((w) => ({ date: w.calendar_date, metric: w.metric, value: w.value })),
   };
 
   const fingerprint = createHash("sha256")
-    .update(JSON.stringify({ v: MODEL_VERSION, pb: PACE_BASIS_VERSION, f: FEATURES_VERSION, asOf, profile, runs: runs.map((r) => [r.id, r.date, !!r.features, r.classificationOverride, r.usableForFitness, !!r.plannedTimeTrial]), w: wellness.length, wl: wellness.at(-1), o: otherActs.length }))
+    .update(JSON.stringify({ v: MODEL_VERSION, pb: PACE_BASIS_VERSION, f: FEATURES_VERSION, asOf, profile, runs: runs.map((r) => [r.id, r.date, !!r.features, r.classificationOverride, r.usableForFitness, !!r.plannedTimeTrial]), w: wellness.length, wl: wellness.at(-1), o: otherActs.length, ...(strengthActs.length ? { s: strengthActs.map((l) => [l.id, l.date, l.durationS, l.avgHr, l.rpe]) } : {}) }))
     .digest("hex");
   const { data: state } = await db.from("fitness_state").select("inputs_fingerprint").eq("user_id", userId).maybeSingle();
   if (state?.inputs_fingerprint === fingerprint && pending === 0) return { status: "up_to_date", featuresComputed: computed, featuresPending: 0 };

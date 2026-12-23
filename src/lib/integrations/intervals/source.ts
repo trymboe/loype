@@ -3,6 +3,7 @@ import type { ActivitySource } from "../../ingest/engine";
 import type { DiscoveredItem } from "../../ingest/types";
 import { FitParseError, parseFitActivity } from "../../fit/parse";
 import { extractFit, NotFitError } from "../garmin/client";
+import { isStrengthType } from "../garmin/summary";
 import { IntervalsAuthError, IntervalsNotFoundError, type IntervalsActivity, type IntervalsClient } from "./client";
 
 export type IntervalsActivityLike = Pick<IntervalsClient, "listActivities" | "downloadActivityFile" | "downloadActivityFitFile">;
@@ -57,7 +58,7 @@ export function intervalsSource(client: IntervalsActivityLike): ActivitySource {
           name: typeof a.name === "string" ? a.name : null,
           raw: a,
           // Strava-sourced activities are stubs without a file on Intervals.icu
-          status: type && INTERVALS_RUN_TYPES.has(type) && a.source !== "STRAVA" ? "discovered" : "skipped_type",
+          status: type && (INTERVALS_RUN_TYPES.has(type) || isStrengthType(type)) && a.source !== "STRAVA" ? "discovered" : "skipped_type",
         });
       }
       return { items, count: items.length, reachedOlder: true };

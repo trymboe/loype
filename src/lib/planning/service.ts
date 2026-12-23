@@ -5,13 +5,14 @@ import { fetchAll } from "../db/paginate";
 import { trainingPaces } from "../analytics/fitness/vdot";
 import { fmtTime } from "../analytics/fitness/estimate";
 import { runLoad } from "../analytics/running-load";
+import { liftAround } from "../strength/lift-days";
 import { buildBaseline } from "./baseline";
 import { SPIKE_MAX, TT_WHY, distanceKey, generatePlan, goalDistance, raceLabelFor } from "./generator";
 import { assessExecution, matchRuns } from "./match";
 import { proposeAdaptations, retarget, type AdaptWorkout, type Change } from "./adapt";
 import { buildWorkout, finalize, stepsDistance, stepsDuration, type TargetContext, type WorkoutSpec } from "./workouts";
 import { editIssues, hardSeconds, rebuildSteps, titleFor, type EditableStep } from "./edit-steps";
-import { HARD_TYPES, PLANNER_VERSION, WORKOUT_LABEL, isHard, type Baseline, type Goal, type PlanConfig, type PlanWeek, type PlannedWorkout, type Step, type WorkoutType } from "./types";
+import { HARD_TYPES, PLANNER_VERSION, WORKOUT_LABEL, isHard, type Baseline, type Goal, type LiftAround, type PlanConfig, type PlanWeek, type PlannedWorkout, type Step, type WorkoutType } from "./types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -72,7 +73,7 @@ const workoutRow = (w: PlannedWorkout, planId: string, userId: string, source = 
 /** Creates a plan (archiving any active one, which keeps its history). */
 export async function createPlan(db: SupabaseClient, userId: string, goal: Goal, config: PlanConfig, asOf: string, reason = "Plan created") {
   const baseline = await loadBaseline(db, userId, asOf);
-  const plan = generatePlan(goal, config, baseline);
+  const plan = generatePlan(goal, { ...config, lift: await liftAround(db, userId, config.longRunDay ?? null) }, baseline);
   const { data: old } = await db.from("training_plans").select("id, goal_id").eq("user_id", userId).eq("status", "active").maybeSingle();
   if (old) {
     await check(db.from("training_plans").update({ status: "archived" }).eq("id", old.id));
@@ -362,8 +363,10 @@ export async function refreshFutureWeeks(
   // never re-plan a day you already ran
   const { data: ran } = await db.from("activities").select("local_date").eq("user_id", userId).eq("sport", "running").is("duplicate_of", null).eq("local_date", today);
   if (ran?.length) keptDates.add(today);
+  const lift = await liftAround(db, userId, plan.config?.longRunDay ?? null);
   const config: PlanConfig = {
     ...(plan.config as PlanConfig),
+    lift,
     startDate: today,
     weeks: remaining.length,
     phases: remaining.map((w) => w.phase),
@@ -391,7 +394,7 @@ export async function refreshFutureWeeks(
       .from("training_plans")
       .update({
         weeks: [...weeks.slice(0, idx), ...gen.weeks.map((w, k) => ({ ...w, index: idx + k }))],
-        config: { ...plan.config, refreshedWeek: thisWeek },
+        config: { ...plan.config, lift, refreshedWeek: thisWeek },
       })
       .eq("id", plan.id),
   );
@@ -406,6 +409,26 @@ export async function refreshFutureWeeks(
     "adaptation",
   );
   return true;
+}
+
+const sameLift = (a: LiftAround | null | undefined, b: LiftAround | null | undefined) =>
+  (!a && !b) || (!!a && !!b && a.firm === b.firm && a.legs === b.legs && a.days.join() === b.days.join());
+
+/**
+ * Moves the runs still to come when what they should make room for has changed: a new or ended
+ * strength program, another focus, or lifting turned on or off. Does nothing otherwise. Runs you
+ * finished, locked or edited stay, and it is one version in History. Returns whether it changed.
+ */
+export async function fitRunsToLifting(db: SupabaseClient, userId: string, today: string): Promise<boolean> {
+  const plan = await activePlan(db, userId);
+  if (!plan) return false;
+  const cfg = plan.config as PlanConfig;
+  const lift = await liftAround(db, userId, cfg?.longRunDay ?? null);
+  if (sameLift(cfg?.lift, lift)) return false;
+  const reason = lift
+    ? `Runs moved to make room for lifting (${lift.firm ? "strength first" : "balanced"}). Finished, locked and edited workouts are kept.`
+    : "Runs no longer make room for lifting. Finished, locked and edited workouts are kept.";
+  return refreshFutureWeeks(db, userId, plan, today, { force: true, reason });
 }
 
 /** What startPlanEarlier replaced, so the change can be undone. */
@@ -432,7 +455,7 @@ export async function startPlanEarlier(db: SupabaseClient, userId: string, newSt
   const { phases: _p, refreshedWeek: _r, ...rest } = cfg;
   void _p;
   void _r;
-  const config: PlanConfig = { ...rest, startDate: newStart, startNow: true, weeks: cfg.weeks + weeksAdded };
+  const config: PlanConfig = { ...rest, lift: await liftAround(db, userId, cfg.longRunDay ?? null), startDate: newStart, startNow: true, weeks: cfg.weeks + weeksAdded };
   const { data: rows } = await db.from("planned_workouts").select("*").eq("plan_id", plan.id);
   const replaceable = (rows ?? []).filter((r: any) => r.status === "planned" && !r.locked && r.source === "generator");
   // the time trial moves with the start while it is still an untouched generator workout, or if the plan never got one

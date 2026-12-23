@@ -17,6 +17,7 @@ import {
   type Goal,
   type GoalKind,
   type IntensityPref,
+  type LiftAround,
   type Phase,
   type PlanConfig,
   type PlanWeek,
@@ -152,8 +153,25 @@ function assignPhases(goal: Goal, n: number, every: number): Phase[] {
   return phases;
 }
 
-/** Pick `k` of the available days, spread as evenly as possible around the week, keeping the long-run day. */
-export function spreadDays(avail: number[], k: number, longDay: number | null): number[] {
+/**
+ * How much a run on day `d` gets in the way of lifting (0 = not at all): a long or hard run on legs
+ * that lifted heavy the day before costs most, then a long run on a lifting day. An easy run costs
+ * little; a hard run on the lifting day itself keeps the hard work on one day.
+ */
+function liftCost(d: number, kind: "long" | "hard" | "easy", lift: LiftAround | null | undefined): number {
+  if (!lift) return 0;
+  const same = lift.days.includes(d);
+  const after = lift.days.includes((d + 6) % 7);
+  if (kind === "long") return (after ? 3 * lift.legs : 0) + (same ? 2 : 0);
+  if (kind === "hard") return (after ? 3 * lift.legs : 0) + (same ? 0.5 : 0);
+  return same ? 1 : after ? 0.25 * lift.legs : 0;
+}
+
+/**
+ * Pick `k` of the available days, spread as evenly as possible around the week, keeping the long-run day.
+ * Lifting days are avoided between equally spread choices; they never squeeze runs closer together.
+ */
+export function spreadDays(avail: number[], k: number, longDay: number | null, lift: LiftAround | null = null): number[] {
   if (k >= avail.length) return [...avail];
   const gap = (a: number, b: number) => Math.min(Math.abs(a - b), 7 - Math.abs(a - b));
   const combos = (n: number, from = 0, acc: number[] = []): number[][] => (acc.length === n ? [acc] : avail.slice(from).flatMap((d, i) => combos(n, from + i + 1, [...acc, d])));
@@ -168,7 +186,7 @@ export function spreadDays(avail: number[], k: number, longDay: number | null): 
         minGap = Math.min(minGap, g);
         if (g === 1) consecutive++;
       }
-    const score = minGap * 100 - consecutive * 10 + (longDay != null && c.includes(longDay) ? 50 : 0);
+    const score = minGap * 100 - consecutive * 10 + (longDay != null && c.includes(longDay) ? 50 : 0) - c.reduce((a, d) => a + (d === longDay ? 0 : liftCost(d, "easy", lift)), 0) * (lift?.firm ? 6 : 1);
     if (score > bestScore) {
       bestScore = score;
       best = c;
@@ -252,6 +270,7 @@ export function generatePlan(goal: Goal, config: PlanConfig, baseline: Baseline)
   const volume: VolumePref = config.volume ?? "steady";
   const intensity: IntensityPref = config.intensity ?? "balanced";
   const pref = VOLUME_PREFS[volume];
+  const lift = config.lift?.days.length ? config.lift : null;
   const phases = config.phases && config.phases.length === n ? config.phases : assignPhases(goal, n, lowConsistency ? 3 : pref.deloadEvery);
   const dist = goalDistance(goal);
   const dk = distanceKey(dist);
@@ -289,7 +308,7 @@ export function generatePlan(goal: Goal, config: PlanConfig, baseline: Baseline)
   const fixedLong = config.longRunDay != null && avail.includes(config.longRunDay) ? config.longRunDay : null;
   const habitLong = [...hist].filter((r) => r.date >= addDaysIso(baseline.asOf, -41)).sort((a, b) => runSize(b) - runSize(a))[0];
   const longDay = config.includeLongRuns
-    ? (fixedLong ?? chooseLongRunDay(avail, runs, config.includeIntervals ? hardSessions(runs, "build", intensity) : 0, habitLong ? dowOf(habitLong.date) : null))
+    ? (fixedLong ?? chooseLongRunDay(avail, runs, config.includeIntervals ? hardSessions(runs, "build", intensity) : 0, habitLong ? dowOf(habitLong.date) : null, lift))
     : null;
   const toKm = (min: number) => (easyPace ? (min * 60) / easyPace : null);
   const fromKm = (km: number) => (easyPace ? (km * easyPace) / 60 : null);
@@ -430,7 +449,7 @@ export function generatePlan(goal: Goal, config: PlanConfig, baseline: Baseline)
       if (loading(ph)) lastRuns = runsW;
       const minEasy = Math.max(12, Math.min(20, Math.floor(cap / runsW) - 3));
       const minLong = Math.min(Math.max(minEasy + 10, L * 0.9), L);
-      const days = spreadDays(avail, runsW, longDay);
+      const days = spreadDays(avail, runsW, longDay, lift);
       const wLong = longDay != null && days.includes(longDay) ? longDay : null;
 
       const list: { dow: number; spec: Parameters<typeof buildWorkout>[0]; why: string; key: boolean }[] = [];
@@ -451,7 +470,7 @@ export function generatePlan(goal: Goal, config: PlanConfig, baseline: Baseline)
       }
 
       // baseline time trial (week 1, when chosen): on a quality day at least 2 days from the long run, in place of one hard session
-      const ttDay = i === 0 && config.baselineTimeTrial && loading(ph) ? (pickQualityDays(days.filter((d) => addDaysIso(ws, d) >= config.startDate && !config.timeTrialBlockedDates?.includes(addDaysIso(ws, d))), wLong, 1)[0] ?? null) : null;
+      const ttDay = i === 0 && config.baselineTimeTrial && loading(ph) ? (pickQualityDays(days.filter((d) => addDaysIso(ws, d) >= config.startDate && !config.timeTrialBlockedDates?.includes(addDaysIso(ws, d))), wLong, 1, lift)[0] ?? null) : null;
 
       // quality: hard sessions by runs per week, phase and intensity; none in the first two weeks if you run little now
       let hardAllowed = hardSessions(runsW, ph, intensity);
@@ -471,7 +490,7 @@ export function generatePlan(goal: Goal, config: PlanConfig, baseline: Baseline)
       const extras = types.filter((t) => !isHard(t)).slice(0, Math.max(0, Math.min(1, spare - 1)));
       let q = [...hardTypes, ...extras];
       const clearOfTt = ttDay == null ? days : days.filter((d) => Math.min(Math.abs(d - ttDay), 7 - Math.abs(d - ttDay)) >= 2);
-      let qDays = ph === "race" ? [] : pickQualityDays(clearOfTt, wLong, q.length);
+      let qDays = ph === "race" ? [] : pickQualityDays(clearOfTt, wLong, q.length, lift);
       if (qDays.length < q.length) q = q.slice(0, qDays.length);
       // 80/20: shrink, then drop, hard sessions until the hard share fits
       let prog = q.map(() => progress);
@@ -666,23 +685,23 @@ function dowOf(date: string): number {
  * 2 days from each other and the long run; the runs being spread out; a rest day after the long run (the biggest
  * session of the week, so the day after it is the one that most needs to be free); a run-free or easy day before it
  * (no hard session the day before). Ties go to the day your longest run of the last 6 weeks fell on (you had time
- * for it then), then to the weekend, then to later in the week. One day is used for the whole plan, so the week keeps the same rhythm.
+ * for it then), then to the weekend, then to later in the week. Lifting days shift it (more in strength first). One day is used for the whole plan, so the week keeps the same rhythm.
  */
-export function chooseLongRunDay(avail: number[], runs: number, hard: number, habitDay: number | null = null): number {
+export function chooseLongRunDay(avail: number[], runs: number, hard: number, habitDay: number | null = null, lift: LiftAround | null = null): number {
   const gap = (a: number, b: number) => Math.min(Math.abs(a - b), 7 - Math.abs(a - b));
   let best = avail[avail.length - 1];
   let bestScore = -Infinity;
   for (const d of avail) {
-    const days = spreadDays(avail, Math.min(runs, avail.length), d);
+    const days = spreadDays(avail, Math.min(runs, avail.length), d, lift);
     if (!days.includes(d)) continue;
-    const q = pickQualityDays(days, d, hard);
+    const q = pickQualityDays(days, d, hard, lift);
     let minGap = 7;
     for (let i = 0; i < days.length; i++) for (let j = i + 1; j < days.length; j++) minGap = Math.min(minGap, gap(days[i], days[j]));
     const restAfter = !days.includes((d + 1) % 7);
     const restBefore = !days.includes((d + 6) % 7);
     const hardBefore = q.includes((d + 6) % 7);
     const score =
-      Math.min(q.length, hard) * 1000 + minGap * 100 + (restAfter ? 40 : 0) + (restBefore ? 15 : 0) - (hardBefore ? 30 : 0) + (d === 6 ? 6 : d === 5 ? 5 : d * 0.5) + (habitDay === d ? 8 : 0);
+      Math.min(q.length, hard) * 1000 + minGap * 100 + (restAfter ? 40 : 0) + (restBefore ? 15 : 0) - (hardBefore ? 30 : 0) + (d === 6 ? 6 : d === 5 ? 5 : d * 0.5) + (habitDay === d ? 8 : 0) - liftCost(d, "long", lift) * (lift?.firm ? 20 : 4);
     if (score > bestScore) {
       bestScore = score;
       best = d;
@@ -692,7 +711,7 @@ export function chooseLongRunDay(avail: number[], runs: number, hard: number, ha
 }
 
 /** Quality days spread as far as possible from the long run and from each other (circular week). */
-export function pickQualityDays(days: number[], longDay: number | null, want: number): number[] {
+export function pickQualityDays(days: number[], longDay: number | null, want: number, lift: LiftAround | null = null): number[] {
   const gap = (a: number, b: number) => Math.min(Math.abs(a - b), 7 - Math.abs(a - b));
   const cands = days.filter((d) => d !== longDay);
   let best: number[] = [];
@@ -705,7 +724,7 @@ export function pickQualityDays(days: number[], longDay: number | null, want: nu
       for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) minGap = Math.min(minGap, gap(pts[i], pts[j]));
       if (minGap < 2) continue;
       // prefer mid-week sessions (Tue/Thu) when tied
-      const score = minGap * 10 - c.reduce((a, d) => a + Math.abs(d - 2.5), 0) * 0.1;
+      const score = minGap * 10 - c.reduce((a, d) => a + Math.abs(d - 2.5), 0) * 0.1 - c.reduce((a, d) => a + liftCost(d, "hard", lift), 0) * (lift?.firm ? 2 : 0.3);
       if (score > bestScore) {
         bestScore = score;
         best = c;

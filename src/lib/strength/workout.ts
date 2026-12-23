@@ -13,7 +13,8 @@ export function buildWorkout(lib: Library, routine: RoutineExercise[], history: 
   for (const r of routine) {
     const x = lib.get(r.exerciseId);
     if (!x) continue;
-    const t = nextTarget(x, r, history.get(r.exerciseId) ?? [], opts);
+    const next = nextTarget(x, r, history.get(r.exerciseId) ?? [], opts);
+    const t = r.pinWeight && r.weightKg != null ? { ...next, weightKg: r.weightKg, reason: "Weight set for this session." } : next;
     out.push({
       exerciseId: r.exerciseId,
       restS: r.restS,

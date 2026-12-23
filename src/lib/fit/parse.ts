@@ -1,6 +1,6 @@
-import { Decoder, Stream } from "@garmin/fitsdk";
+import { Decoder, Profile, Stream } from "@garmin/fitsdk";
 import { semicirclesToDegrees } from "../analytics/geo";
-import type { ActivityStreams, Maybe, NormalizedActivity, NormalizedLap, TimerEvent } from "./types";
+import type { ActivityStreams, Maybe, NormalizedActivity, NormalizedLap, RecordedSet, TimerEvent } from "./types";
 
 export class FitParseError extends Error {}
 
@@ -141,6 +141,8 @@ export function parseFitActivity(bytes: Uint8Array): NormalizedActivity {
     workoutStepIndex: num(l.wktStepIndex),
   }));
 
+  const sets = recordedSets(messages.setMesgs ?? []);
+
   return {
     sport,
     subSport,
@@ -167,8 +169,27 @@ export function parseFitActivity(bytes: Uint8Array): NormalizedActivity {
     laps,
     streams,
     timerEvents,
+    ...(sets.length ? { sets } : {}),
     warnings,
   };
+}
+
+/** Work sets (rest intervals left out). The watch guesses the exercise; category and name can be missing. */
+function recordedSets(mesgs: Mesg[]): RecordedSet[] {
+  const first = (v: unknown) => (Array.isArray(v) ? v[0] : v);
+  const types = Profile.types as unknown as Record<string, Record<string, string> | undefined>;
+  return mesgs
+    .filter((m) => String(m.setType) !== "rest" && String(m.setType) !== "0")
+    .map((m) => {
+      const raw = first(m.category);
+      const cat = typeof raw === "number" ? types.exerciseCategory?.[raw] : str(raw);
+      const category = cat && cat !== "unknown" && !/^\d+$/.test(cat) ? cat : null;
+      const sub = first(m.categorySubtype);
+      const name = category && sub != null ? (types[`${category}ExerciseName`]?.[String(sub)] ?? null) : null;
+      const weight = num(m.weight);
+      const reps = num(m.repetitions);
+      return { category, name, reps: reps && reps > 0 ? reps : null, weightKg: weight && weight > 0 ? Math.round(weight * 100) / 100 : null, durationS: num(m.duration) };
+    });
 }
 
 function coords(r: Mesg): [Maybe, Maybe] {

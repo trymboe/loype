@@ -551,7 +551,7 @@ describe("coach on Claude", async () => {
 
     const first = claude.requests[0];
     expect(first.model).toBe("claude-sonnet-5-5");
-    expect(first.system).toMatch(/running coach inside Løype/);
+    expect(first.system).toMatch(/the coach inside Løype/);
     expect(first.thinking).toEqual({ type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } });
     expect(first.betas).toContain("thinking-binding-controls-2026-08-01");
     expect(first.tool_choice).toEqual({ type: "auto" });

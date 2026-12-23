@@ -1,3 +1,4 @@
+import { isStrengthType } from "../integrations/garmin/summary";
 import type { DedupeCandidate } from "../analytics/dedupe";
 import type { IngestRepo, JobCounters, JobKind, RawSourceRow, SyncJob, WellnessObservation } from "./types";
 
@@ -107,6 +108,17 @@ export class MemoryIngestRepo implements IngestRepo {
     if (existing) Object.assign(existing, row);
     else this.activities.push(row);
     return row.id;
+  }
+  strength: { rawId: string; startTime: Date }[] = [];
+  async saveStrength(raw: RawSourceRow, activity: Parameters<IngestRepo["saveStrength"]>[1]) {
+    if (this.strength.some((s) => s.rawId !== raw.id && Math.abs(s.startTime.getTime() - activity.startTime.getTime()) < 120_000)) return "duplicate" as const;
+    if (!this.strength.some((s) => s.rawId === raw.id)) this.strength.push({ rawId: raw.id, startTime: activity.startTime });
+    return "processed" as const;
+  }
+  async requeueStrength() {
+    const rows = this.raws.filter((r) => r.status === "skipped_type" && isStrengthType(r.activityType) && !r.lastError);
+    for (const r of rows) r.status = "discovered";
+    return rows.length;
   }
   async saveWellness(obs: WellnessObservation[]) {
     for (const o of obs) this.wellness.set(`${o.calendarDate}:${o.metric}`, o);

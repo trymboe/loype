@@ -90,6 +90,10 @@ export interface IngestRepo {
   latestActivityStart(): Promise<Date | null>;
   findDuplicateCandidates(start: Date, excludeRawId: string): Promise<(DedupeCandidate & { id: string })[]>;
   saveActivity(raw: RawSourceRow, activity: NormalizedActivity, derived: DerivedActivity): Promise<string>;
+  /** Puts a watch recording of a strength workout in the strength log, joined with what was logged in the app. */
+  saveStrength(raw: RawSourceRow, activity: NormalizedActivity): Promise<"processed" | "duplicate">;
+  /** Queues strength recordings that were skipped before they could be imported. */
+  requeueStrength(): Promise<number>;
 
   saveWellness(obs: WellnessObservation[]): Promise<number>;
 }

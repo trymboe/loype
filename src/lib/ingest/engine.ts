@@ -10,7 +10,7 @@ import {
   NotFitError,
   type GarminPersonalApiClient,
 } from "../integrations/garmin/client";
-import { isRunningType, parseActivityRef } from "../integrations/garmin/summary";
+import { isRunningType, isStrengthType, parseActivityRef } from "../integrations/garmin/summary";
 import type { DiscoveredItem, IngestRepo, JobCounters, RawSourceRow, SyncJob } from "./types";
 import type { NormalizedActivity } from "../fit/types";
 
@@ -30,6 +30,9 @@ export const MAX_ATTEMPTS = 6;
 export const INCREMENTAL_OVERLAP_DAYS = 3;
 export const INCREMENTAL_DEFAULT_LOOKBACK_DAYS = 30;
 export const RUN_SPORTS = new Set(["running", "walking", "hiking", "training", "generic", "unknown"]);
+
+/** A strength workout recorded on the watch: goes to the strength log, never into the runs. */
+export const isStrengthActivity = (a: Pick<NormalizedActivity, "sport" | "subSport">) => a.subSport === "strengthTraining";
 
 export type GarminLike = Pick<GarminPersonalApiClient, "listActivities" | "downloadOriginalFit">;
 
@@ -98,7 +101,7 @@ export function garminSource(garmin: GarminLike): ActivitySource {
         startTime: ref.startTime,
         name: ref.name,
         raw: ref.raw,
-        status: isRunningType(ref.type) ? "discovered" : "skipped_type",
+        status: isRunningType(ref.type) || isStrengthType(ref.type) ? "discovered" : "skipped_type",
       });
     }
     return { items, reachedOlder };
@@ -285,6 +288,11 @@ export async function processOne(ctx: TickContext, raw: RawSourceRow): Promise<v
     }
 
     const activity = source.parse(bytes);
+    if (isStrengthActivity(activity)) {
+      const saved = await repo.saveStrength(raw, activity);
+      await repo.updateRaw(raw.id, { status: saved, lastError: saved === "duplicate" ? "Already imported from another source" : null, processedAt: now });
+      return;
+    }
     if (!RUN_SPORTS.has(activity.sport)) {
       await repo.updateRaw(raw.id, { status: "skipped_type", lastError: `Sport is ${activity.sport}`, processedAt: now });
       return;
@@ -338,6 +346,8 @@ export async function runSyncTick(ctx: TickContext, opts: { createIncremental?: 
   let processedThisTick = 0;
 
   try {
+    // strength recordings from before Løype had strength training were skipped: import them now
+    if (job) await repo.requeueStrength();
     if (job && job.status === "queued") {
       await repo.updateJob(job.id, { status: "discovering", started: true });
       job.status = "discovering";

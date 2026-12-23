@@ -8,7 +8,8 @@
  *   quality-run days, avoid long-run days; taper: one light session; race week: at most one light
  *   session, 4+ days out; running recovery week: strength deloads too
  * - balanced: the same day choices, but lifting keeps its full load; taper drops one session
- * - strength first: lifting keeps full load and its own deload every 4th week; runs only break ties
+ * - strength first: lifting keeps full load, its own fixed days and a deload every 4th week; the
+ *   running plan is built around those days (lift-days.ts, planning/generator.ts)
  * Always: never on race day or the day before, at least a day between sessions, and without a
  * running plan every 4th week is a deload.
  */
@@ -40,6 +41,8 @@ export interface ScheduleInput {
   /** dates that already have a strength session you placed or logged or skipped (counted, and not doubled up) */
   taken: string[];
   today: string;
+  /** weekdays lifting holds on to when strength comes first; the running plan is built around them */
+  anchorDays?: number[];
   /** null: no running plan to fit around */
   priority: Focus | null;
 }
@@ -170,6 +173,7 @@ export function scheduleStrength(inp: ScheduleInput): PlannedSlot[] {
       c.forEach((ci, j) => {
         const heavy = inp.routines[(rot + j) % nR]?.heavyLegs ?? true;
         score += scoreDay(candidates[ci], heavy, inp.priority).score;
+        if (inp.priority === "strength" && inp.anchorDays?.includes(candidates[ci].dow)) score += 1;
       });
       const dates = [...weekTaken, ...(lastDate ? [lastDate] : []), ...c.map((ci) => candidates[ci].date)].sort();
       for (let i = 1; i < dates.length; i++) {

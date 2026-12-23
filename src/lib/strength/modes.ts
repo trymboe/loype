@@ -7,7 +7,7 @@ export type Focus = "running" | "balanced" | "strength";
 export const FOCUS_LABEL: Record<Focus, { label: string; hint: string }> = {
   running: { label: "Running first", hint: "Training for a race: lifting fits around key runs, lighter before them, light in taper." },
   balanced: { label: "Balanced", hint: "Both count: heavy legs stay off the day before key runs, but lifting keeps its full load." },
-  strength: { label: "Strength first", hint: "Lifting keeps its days and full load; runs are extra. Turn Running off if you stop running." },
+  strength: { label: "Strength first", hint: "Lifting keeps its days and full load, and your runs move around it. Turn Running off if you stop running." },
 };
 
 export interface TrainingModes {

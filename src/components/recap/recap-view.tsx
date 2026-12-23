@@ -1,8 +1,9 @@
 import Link from "@/components/link";
 import clsx from "clsx";
-import { Check, ChevronRight, Flag, Minus, TriangleAlert, X } from "lucide-react";
+import { Check, ChevronRight, Flag, Minus, TriangleAlert, Trophy, X } from "lucide-react";
 import { Badge } from "@/components/ui";
 import { fmtTime } from "@/lib/analytics/fitness/estimate";
+import { fmtVolume, type WeightUnit } from "@/lib/strength/math";
 import { daysBetween, formatDay } from "@/lib/dates";
 import { formatPace } from "@/lib/units";
 import { KEY_METRICS, formatChangeDelta, formatChangeValue, type EstimateChange, type EstimateSnapshot, type WeekRecap } from "@/lib/recap/build";
@@ -16,8 +17,16 @@ export function weekRange(r: Pick<WeekRecap, "weekStart" | "weekEnd">) {
 const toneOf = (c: EstimateChange | null | undefined) => (!c || c.direction === "same" ? "text-muted" : c.direction === "better" ? "text-good" : "text-warn");
 
 /** The weekly recap: key metrics and how they moved, the week against earlier weeks, and planned vs done. */
-export function RecapView({ recap, estimates, today, compact = false }: { recap: WeekRecap; estimates: EstimateSnapshot; today: string; compact?: boolean }) {
+export function RecapView({ recap, estimates, today, unit = "kg", compact = false }: { recap: WeekRecap; estimates: EstimateSnapshot; today: string; unit?: WeightUnit; compact?: boolean }) {
   const r = recap;
+  // recaps from before strength training are all running
+  const ran = !r.strength || !!r.plan || !!estimates.vdot || r.weeklyKm.some((w) => w.km > 0);
+  const running = (r.modes?.running ?? true) && ran;
+  const lifts = r.strength ?? null;
+  const sessions = [
+    ...(running ? (r.plan?.sessions ?? []).map((s) => ({ ...s, lift: false, sets: 0 })) : []),
+    ...(lifts?.plan?.sessions ?? []).map((s) => ({ ...s, lift: true, key: false, plannedMin: 0, actualMin: null })),
+  ].sort((a, b) => a.date.localeCompare(b.date));
   const ch = (k: string) => (r.changes ?? []).find((c) => c.key === k) ?? null;
   const others = (r.changes ?? []).filter((c) => !KEY_METRICS.includes(c.key) && c.direction !== "same");
   const vs = r.comparedWith?.weekStart ? `vs week of ${formatDay(r.comparedWith.weekStart, { day: "numeric", month: "short" })}` : null;
@@ -34,9 +43,9 @@ export function RecapView({ recap, estimates, today, compact = false }: { recap:
         )}
       </section>
 
-      {estimates.race && <RaceCard race={estimates.race} today={today} predicted={ch("race_goal")} projected={ch("race_projection")} trend={r.raceTrend ?? []} vs={vs} />}
+      {running && estimates.race && <RaceCard race={estimates.race} today={today} predicted={ch("race_goal")} projected={ch("race_projection")} trend={r.raceTrend ?? []} vs={vs} />}
 
-      <section className="card p-5">
+      {running && <section className="card p-5">
         <div className="flex items-baseline justify-between gap-3">
           <h3 className="section-title">Key metrics</h3>
           {vs && <span className="text-xs text-muted">{vs}</span>}
@@ -46,10 +55,10 @@ export function RecapView({ recap, estimates, today, compact = false }: { recap:
           <Metric label="Fitness" value={estimates.ctl != null ? estimates.ctl.toFixed(0) : "–"} change={ch("ctl")} />
           <Metric label="Threshold /km" value={estimates.thresholdPaceS != null ? formatPace(estimates.thresholdPaceS) : "–"} change={ch("threshold_pace")} />
         </div>
-      </section>
+      </section>}
 
-      <section className="card p-5">
-        <h3 className="section-title">Compared with earlier weeks</h3>
+      {running && <section className="card p-5">
+        <h3 className="section-title">{lifts ? "Running, compared with earlier weeks" : "Compared with earlier weeks"}</h3>
         <div className="mt-4 grid grid-cols-3 gap-4">
           <VsAvg label="Distance" value={r.volume.km.toFixed(1)} unit="km" now={r.volume.km} avg={r.typical?.km} />
           <VsAvg label="Time" value={String(r.volume.minutes)} unit="min" now={r.volume.minutes} avg={r.typical?.minutes} />
@@ -63,18 +72,34 @@ export function RecapView({ recap, estimates, today, compact = false }: { recap:
               : `#${r.rank.position} of the last ${r.rank.of} weeks${r.rank.lastBiggerWeek ? ` · most since ${formatDay(r.rank.lastBiggerWeek, { day: "numeric", month: "short" })}` : ""}`}
           </p>
         )}
-      </section>
+      </section>}
 
-      {r.plan && r.plan.total > 0 && (
+      {lifts && (
+        <section className="card p-5">
+          <h3 className="section-title">{running ? "Strength, compared with earlier weeks" : "Compared with earlier weeks"}</h3>
+          <div className="mt-4 grid grid-cols-3 gap-4">
+            <VsAvg label="Sessions" value={String(lifts.sessions)} now={lifts.sessions} avg={lifts.typical?.sessions} />
+            <VsAvg label="Sets" value={String(lifts.sets)} now={lifts.sets} avg={lifts.typical?.sets} />
+            <VsAvg label="Volume" value={fmtVolume(lifts.volumeKg, unit)} unit={unit} now={lifts.volumeKg} avg={lifts.typical?.volumeKg} />
+          </div>
+          {lifts.records.length > 0 && (
+            <p className="mt-3 flex gap-2 text-[0.8125rem] font-medium">
+              <Trophy size={15} className="mt-px shrink-0 text-strength" /> New records: {lifts.records.join(", ")}
+            </p>
+          )}
+        </section>
+      )}
+
+      {sessions.length > 0 && (
         <section className="card p-5">
           <div className="flex items-baseline justify-between gap-3">
             <h3 className="section-title">Planned vs done</h3>
             <span className="text-xs text-muted tabular-nums">
-              {r.plan.done}/{r.plan.total}
+              {sessions.filter((s) => s.status === "completed").length}/{sessions.length}
             </span>
           </div>
           <ul className="mt-3 divide-y divide-[var(--hairline)]">
-            {r.plan.sessions.map((s) => (
+            {sessions.map((s) => (
               <li key={`${s.date}-${s.title}`} className="flex items-center gap-3 py-2.5">
                 <StatusIcon status={s.status} />
                 <div className="min-w-0 flex-1">
@@ -84,8 +109,10 @@ export function RecapView({ recap, estimates, today, compact = false }: { recap:
                   <p className="text-xs text-muted">{formatDay(s.date)}</p>
                 </div>
                 <p className="shrink-0 text-right text-[0.8125rem] tabular-nums">
-                  {s.actualMin != null ? <span className="font-semibold">{s.actualMin} min</span> : <span className="text-muted">–</span>}
-                  <span className="text-muted"> / {s.plannedMin}</span>
+                  {s.lift ? (
+                    <span className={s.sets ? "font-semibold" : "text-muted"}>{s.sets ? `${s.sets} sets` : "–"}</span>
+                  ) : s.actualMin != null ? <span className="font-semibold">{s.actualMin} min</span> : <span className="text-muted">–</span>}
+                  {!s.lift && <span className="text-muted"> / {s.plannedMin}</span>}
                 </p>
               </li>
             ))}
@@ -93,7 +120,7 @@ export function RecapView({ recap, estimates, today, compact = false }: { recap:
         </section>
       )}
 
-      {!compact && others.length > 0 && (
+      {running && !compact && others.length > 0 && (
         <section className="card p-5">
           <h3 className="section-title">Other estimates</h3>
           <ul className="mt-3 divide-y divide-[var(--hairline)]">

@@ -71,9 +71,20 @@ create table public.strength_sessions (
   set_count int,
   rpe real check (rpe between 1 and 10),
   notes text,
+  -- the watch recording of this workout: heart rate and effort from the watch, sets from the app
+  watch_source_id uuid references public.raw_activity_sources (id) on delete set null,
+  watch_started_at timestamptz,
+  watch_finished_at timestamptz,
+  watch_duration_s int,
+  avg_hr real,
+  max_hr real,
+  calories int,
+  -- true while the exercises are only what the watch counted (nothing logged in the app yet)
+  watch_only boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+create unique index strength_sessions_watch_idx on public.strength_sessions (watch_source_id) where watch_source_id is not null;
 create index strength_sessions_user_date_idx on public.strength_sessions (user_id, date);
 -- two page loads scheduling at once must not place the same session twice
 create unique index strength_sessions_program_day on public.strength_sessions (program_id, date) where source = 'program' and status = 'planned';

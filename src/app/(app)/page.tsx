@@ -60,12 +60,11 @@ export default async function TodayPage() {
     db.from("training_plans").select("id, weeks, goal:goals(*)").eq("status", "active").maybeSingle(),
     db.from("adaptation_proposals").select("title").eq("status", "pending").order("created_at", { ascending: false }).limit(1).maybeSingle(),
     db.from("athlete_profile").select("preferences").maybeSingle(),
-    db.from("strength_sessions").select("date, status").eq("status", "completed").gte("date", addDaysIso(thisWeek, -7)),
+    db.from("strength_sessions").select("date, status").eq("status", "completed").gte("date", thisWeek),
   ]);
   const modes = readModes(prefsRow?.preferences);
-  const liftsThisWeek = (lifts ?? []).filter((l) => l.date >= thisWeek).length;
-  // the recap covers running: a week of only lifting is not "a week off"
-  const showRecap = !!recap && !recap.seen_at && modes.running && (recap.recap.volume.runs > 0 || (lifts ?? []).length === liftsThisWeek);
+  const liftsThisWeek = (lifts ?? []).length;
+  const showRecap = !!recap && !recap.seen_at;
   const connected = (integration && integration.status !== "not_configured") || (strava && strava.status !== "not_configured");
   if (!connected && acts.length === 0 && modes.running) {
     // A brand-new account starts on the welcome guide.
@@ -115,12 +114,12 @@ export default async function TodayPage() {
       <PageHeader
         eyebrow={formatDay(today, { weekday: "long", day: "numeric", month: "long" })}
         title="Today"
-        action={connected && modes.running ? <SyncButton className="mb-1" /> : undefined}
+        action={connected ? <SyncButton className="mb-1" /> : undefined}
       />
-      {modes.running && <SyncBanner integration={integration} strava={strava} />}
+      {(modes.running || connected) && <SyncBanner integration={integration} strava={strava} />}
       {recap && showRecap && (
         <RecapDialog weekStart={recap.week_start} title="Last week">
-          <RecapView recap={recap.recap} estimates={recap.estimates} today={today} compact />
+          <RecapView recap={recap.recap} estimates={recap.estimates} today={today} unit={modes.unit} compact />
         </RecapDialog>
       )}
 

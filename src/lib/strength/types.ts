@@ -267,6 +267,8 @@ export interface RoutineExercise {
   restS: number;
   /** a planned load, when the plan has one (otherwise it comes from your history) */
   weightKg?: number | null;
+  /** weightKg was chosen for this session: use it instead of the one from your history */
+  pinWeight?: boolean;
   /** exercises sharing a group number are done back to back */
   superset?: number | null;
   notes?: string | null;

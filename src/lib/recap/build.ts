@@ -272,6 +272,29 @@ export interface RecapSession {
   actualMin: number | null;
 }
 
+export interface RecapLift {
+  date: string;
+  title: string;
+  status: string;
+  /** on the plan beforehand, not just logged */
+  planned: boolean;
+  sets: number;
+  volumeKg: number;
+  minutes: number;
+}
+
+export interface StrengthRecap {
+  sessions: number;
+  minutes: number;
+  sets: number;
+  volumeKg: number;
+  /** average of the 4 weeks before (null without history) */
+  typical: { sessions: number; sets: number; volumeKg: number } | null;
+  plan: { done: number; total: number; sessions: { date: string; title: string; status: RecapSession["status"]; sets: number }[] } | null;
+  /** exercises with a new record this week */
+  records: string[];
+}
+
 export interface WeekRecap {
   version: typeof RECAP_VERSION;
   weekStart: string;
@@ -305,6 +328,10 @@ export interface WeekRecap {
   caution: string | null;
   headline: string;
   points: string[];
+  /** lifting that week (missing in recaps from before strength training, and when there was none) */
+  strength?: StrengthRecap | null;
+  /** which kinds of training were on when the week was reviewed */
+  modes?: { running: boolean; strength: boolean };
 }
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
@@ -320,6 +347,11 @@ export function buildWeekRecap(input: {
   current: EstimateSnapshot;
   previous: EstimateSnapshot | null;
   comparedWith: WeekRecap["comparedWith"];
+  /** strength sessions from at least 7 weeks before the week through its end */
+  lifts?: RecapLift[];
+  /** names of exercises with a new record that week */
+  records?: string[];
+  modes?: { running: boolean; strength: boolean };
 }): WeekRecap {
   const ws = weekStart(input.weekStart);
   const we = addDaysIso(ws, 6);
@@ -395,7 +427,9 @@ export function buildWeekRecap(input: {
     caution = "Training load is rising fast. An easier few days lowers the injury risk.";
   }
 
-  const { headline, points } = narrate({ volume, plan });
+  const modes = input.modes ?? { running: true, strength: false };
+  const strength = modes.strength ? strengthRecap(ws, input.lifts ?? [], input.records ?? []) : null;
+  const { headline, points } = narrate({ volume, plan: modes.running ? plan : null, strength, running: modes.running });
   return {
     version: RECAP_VERSION,
     weekStart: ws,
@@ -411,24 +445,64 @@ export function buildWeekRecap(input: {
     caution,
     headline,
     points,
+    strength,
+    modes,
   };
 }
 
-function narrate(r: Pick<WeekRecap, "volume" | "plan">): { headline: string; points: string[] } {
-  const { volume, plan } = r;
+function strengthRecap(ws: string, lifts: RecapLift[], records: string[]): StrengthRecap | null {
+  const we = addDaysIso(ws, 6);
+  const week = lifts.filter((l) => l.date >= ws && l.date <= we).sort((a, b) => a.date.localeCompare(b.date));
+  const done = (list: RecapLift[]) => list.filter((l) => l.status === "completed");
+  const before = done(lifts).filter((l) => l.date < ws);
+  if (!week.length && !before.length) return null;
+  const sum = (list: RecapLift[], k: "sets" | "volumeKg" | "minutes") => list.reduce((s, l) => s + l[k], 0);
+  const last4 = before.filter((l) => l.date >= addDaysIso(ws, -28));
+  const planned = week.filter((l) => l.planned);
+  return {
+    sessions: done(week).length,
+    minutes: Math.round(sum(done(week), "minutes")),
+    sets: sum(done(week), "sets"),
+    volumeKg: Math.round(sum(done(week), "volumeKg")),
+    typical: last4.length ? { sessions: r1(last4.length / 4), sets: r1(sum(last4, "sets") / 4), volumeKg: Math.round(sum(last4, "volumeKg") / 4) } : null,
+    plan: planned.length
+      ? {
+          done: done(planned).length,
+          total: planned.length,
+          sessions: planned.map((l) => ({ date: l.date, title: l.title, status: l.status === "completed" || l.status === "skipped" ? l.status : "missed", sets: l.sets })),
+        }
+      : null,
+    records: [...new Set(records)],
+  };
+}
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+function narrate(r: Pick<WeekRecap, "volume" | "plan"> & { strength: StrengthRecap | null; running: boolean }): { headline: string; points: string[] } {
+  const { volume, plan, strength } = r;
   const points: string[] = [];
+  const runsPlanned = plan && plan.total > 0 ? plan : null;
+  const liftsPlanned = strength?.plan ?? null;
+  const trained = (r.running ? volume.runs : 0) + (strength?.sessions ?? 0);
+  // "run" when only running was planned, "strength session" when only lifting was, "session" for both
+  const word = runsPlanned && liftsPlanned ? "session" : liftsPlanned ? "strength session" : "run";
   let headline: string;
-  if (plan && plan.total > 0) {
-    const ratio = plan.done / plan.total;
-    if (plan.done === plan.total) headline = plan.total === 1 ? "The planned run is done" : `All ${plan.total} planned runs done`;
-    else if (ratio >= 0.6) headline = `${plan.done} of ${plan.total} planned runs done`;
-    else if (plan.done > 0) headline = `A lighter week: ${plan.done} of ${plan.total} runs`;
-    else headline = volume.runs ? "Off-plan week" : "A week off";
-    if (plan.keyTotal) points.push(`${plan.keyDone} of ${plan.keyTotal} key session${plan.keyTotal === 1 ? "" : "s"} done`);
-  } else if (volume.runs === 0) {
+  if (runsPlanned || liftsPlanned) {
+    const total = (runsPlanned?.total ?? 0) + (liftsPlanned?.total ?? 0);
+    const done = (runsPlanned?.done ?? 0) + (liftsPlanned?.done ?? 0);
+    if (done === total) headline = total === 1 ? `The planned ${word} is done` : `All ${total} planned ${word}s done`;
+    else if (done / total >= 0.6) headline = `${done} of ${total} planned ${word}s done`;
+    else if (done > 0) headline = `A lighter week: ${done} of ${total} ${word}s`;
+    else headline = trained ? "Off-plan week" : "A week off";
+    if (runsPlanned && liftsPlanned) points.push(`${runsPlanned.done} of ${count(runsPlanned.total, "run")}`, `${liftsPlanned.done} of ${count(liftsPlanned.total, "strength session")}`);
+    if (runsPlanned?.keyTotal) points.push(`${runsPlanned.keyDone} of ${count(runsPlanned.keyTotal, "key session")} done`);
+  } else if (!trained) {
     headline = "A week off";
   } else {
-    headline = `${volume.runs} run${volume.runs === 1 ? "" : "s"}, ${volume.km} km`;
+    const parts: string[] = [];
+    if (r.running && volume.runs) parts.push(`${count(volume.runs, "run")}, ${volume.km} km`);
+    if (strength?.sessions) parts.push(count(strength.sessions, "strength session"));
+    headline = parts.join(" and ");
   }
   return { headline, points };
 }

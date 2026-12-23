@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import Link from "@/components/link";
-import { CalendarDays, Play, Repeat, Trophy } from "lucide-react";
+import { CalendarDays, Pencil, Play, Watch, Repeat, Trophy } from "lucide-react";
 import { Badge, ButtonLink, Card, CardHeader, PageHeader, Stat } from "@/components/ui";
 import { SubmitButton } from "@/components/feedback/submit-button";
 import { createAdminClient, getSessionUser } from "@/lib/db/server";
@@ -58,7 +58,28 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
               <Stat size="md" label="Sets" value={s.set_count ?? 0} />
               <Stat size="md" label="Records" value={prRows?.length ?? 0} hint={s.rpe ? `Effort ${s.rpe}/10` : undefined} />
             </div>
+            {s.watch_started_at && (
+              <div className="mt-5 grid grid-cols-2 gap-x-5 gap-y-5 border-t border-[var(--hairline)] pt-4 sm:grid-cols-4">
+                <Stat size="md" label="Average heart rate" value={s.avg_hr ? Math.round(s.avg_hr) : "–"} unit={s.avg_hr ? "bpm" : undefined} />
+                <Stat size="md" label="Highest" value={s.max_hr ? Math.round(s.max_hr) : "–"} unit={s.max_hr ? "bpm" : undefined} />
+                <Stat size="md" label="Calories" value={s.calories ?? "–"} />
+              </div>
+            )}
           </Card>
+          {s.watch_only && (
+            <Card>
+              <div className="flex items-center justify-between gap-3">
+                <p className="flex items-center gap-2 text-sm">
+                  <Watch size={16} className="shrink-0 text-strength" />
+                  {exercises.length ? "Sets counted by your watch" : "Recorded on your watch, no sets yet"}
+                </p>
+                <ButtonLink href={`/strength/workout?session=${s.id}`} variant="accent">
+                  <Pencil size={16} />
+                  <span className="whitespace-nowrap">Log sets</span>
+                </ButtonLink>
+              </div>
+            </Card>
+          )}
           {exercises.map((ex, i) => {
             const x = lib.get(ex.exerciseId);
             return (
@@ -93,10 +114,12 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
                 <Repeat size={16} /> Do it again
               </ButtonLink>
             )}
-            <form action={saveAsRoutineAction}>
-              <input type="hidden" name="id" value={s.id} />
-              <SubmitButton className="btn btn-secondary">Save as routine</SubmitButton>
-            </form>
+            {exercises.length > 0 && (
+              <form action={saveAsRoutineAction}>
+                <input type="hidden" name="id" value={s.id} />
+                <SubmitButton className="btn btn-secondary">Save as routine</SubmitButton>
+              </form>
+            )}
           </div>
           <DeleteForm id={s.id} label="Delete workout" />
         </div>

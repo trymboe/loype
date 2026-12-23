@@ -1,5 +1,6 @@
 import type { ActivitySource } from "../../ingest/engine";
 import type { DiscoveredItem } from "../../ingest/types";
+import { isStrengthType } from "../garmin/summary";
 import { StravaAuthError, StravaNotFoundError, StravaRateLimitError, type StravaClient } from "./client";
 import { encodeBundle, decodeBundle, normalizeStrava, StravaParseError, STRAVA_RUN_TYPES, stravaType } from "./normalize";
 
@@ -33,7 +34,7 @@ export function stravaSource(strava: StravaLike): ActivitySource {
           name: typeof a.name === "string" ? a.name : null,
           raw: a,
           // manual entries have no samples to analyse
-          status: type && STRAVA_RUN_TYPES.has(type) && !a.manual ? "discovered" : "skipped_type",
+          status: type && (STRAVA_RUN_TYPES.has(type) || isStrengthType(type)) && !a.manual ? "discovered" : "skipped_type",
         });
       }
       return { items, count: entries.length, reachedOlder: false };

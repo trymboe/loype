@@ -1,5 +1,5 @@
 import Link from "@/components/link";
-import { ChevronRight, Dumbbell, TrendingDown, TrendingUp, Trophy } from "lucide-react";
+import { CalendarRange, ChevronRight, Dumbbell, TrendingDown, TrendingUp, Trophy } from "lucide-react";
 import { ButtonLink, Card, CardHeader, EmptyState, Stat } from "@/components/ui";
 import { StrengthWeeksChart } from "./strength-weeks-chart";
 import { createAdminClient } from "@/lib/db/server";
@@ -56,6 +56,13 @@ export async function StrengthProgress({ userId, today, unit }: { userId: string
           <Stat size="md" label="Volume" value={fmtVolume(avg(last4, "volumeKg"), unit)} unit={unit} hint={hint(delta(avg(last4, "volumeKg"), avg(prev4, "volumeKg")))} />
         </div>
         <p className="mt-4 text-xs text-muted">Strength in {consistent} of the last 12 weeks.</p>
+      </Card>
+      <Card href="/progress/weeks" className="flex items-center gap-3.5 p-4">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-[0.625rem] bg-strength/12 text-strength">
+          <CalendarRange size={18} />
+        </span>
+        <p className="min-w-0 flex-1 text-[0.9375rem] font-semibold">Weekly recaps</p>
+        <ChevronRight size={18} className="shrink-0 text-subtle" />
       </Card>
 
       <Card>
