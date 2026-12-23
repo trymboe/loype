@@ -7,6 +7,10 @@ import { ShoeNudge } from "@/components/shoes/shoe-nudge";
 import { SyncBanner } from "@/components/sync-banner";
 import { SyncButton } from "@/components/sync/sync-button";
 import { NextWorkout } from "@/components/plan/next-workout";
+import { NextStrength } from "@/components/strength/next-strength";
+import { StrengthToday } from "@/components/strength/strength-today";
+import { ResumeBanner } from "@/components/strength/resume-banner";
+import { readModes } from "@/lib/strength/modes";
 import { ButtonLink, Card, CardHeader, EmptyState, PageHeader, Stat } from "@/components/ui";
 import { FitnessSnapshotCard, InsightCard, RaceGoalCard } from "@/components/today/cards";
 import { RouteSuggestion } from "@/components/today/route-suggestion";
@@ -48,16 +52,21 @@ export default async function TodayPage() {
   const db = await createUserClient();
   // first: it may recalculate the plan for the new week, which the rest of the page then shows
   const recap = await weeklyRecap(today);
-  const [acts, integration, strava, fitness, { data: plan }, { data: proposal }] = await Promise.all([
+  const [acts, integration, strava, fitness, { data: plan }, { data: proposal }, { data: prefsRow }, { data: lifts }] = await Promise.all([
     activitiesSince(from),
     getIntegrationStatus(),
     getStravaStatus().catch(() => null),
     getFitnessState(),
     db.from("training_plans").select("id, weeks, goal:goals(*)").eq("status", "active").maybeSingle(),
     db.from("adaptation_proposals").select("title").eq("status", "pending").order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    db.from("athlete_profile").select("preferences").maybeSingle(),
+    db.from("strength_sessions").select("date, status").eq("status", "completed").gte("date", thisWeek),
   ]);
+  const modes = readModes(prefsRow?.preferences);
+  const liftsThisWeek = (lifts ?? []).length;
+  const showRecap = !!recap && !recap.seen_at;
   const connected = (integration && integration.status !== "not_configured") || (strava && strava.status !== "not_configured");
-  if (!connected && acts.length === 0) {
+  if (!connected && acts.length === 0 && modes.running) {
     // A brand-new account starts on the welcome guide.
     const { data: profile } = await db.from("athlete_profile").select("preferences").maybeSingle();
     if (showWelcomeGuide({ connected: false, hasRuns: false, prefs: readOnboarding(profile?.preferences) })) redirect("/guide?first=1");
@@ -107,30 +116,42 @@ export default async function TodayPage() {
         title="Today"
         action={connected ? <SyncButton className="mb-1" /> : undefined}
       />
-      <SyncBanner integration={integration} strava={strava} />
-      {recap && !recap.seen_at && (
+      {(modes.running || connected) && <SyncBanner integration={integration} strava={strava} />}
+      {recap && showRecap && (
         <RecapDialog weekStart={recap.week_start} title="Last week">
-          <RecapView recap={recap.recap} estimates={recap.estimates} today={today} compact />
+          <RecapView recap={recap.recap} estimates={recap.estimates} today={today} unit={modes.unit} compact />
         </RecapDialog>
       )}
 
-      {!connected && acts.length === 0 ? (
-        <EmptyState
-          icon={<Watch size={22} />}
-          title="Connect your watch to get started"
-          action={
-            <div className="flex flex-col items-center gap-3">
-              <ButtonLink href="/welcome">Set up Løype</ButtonLink>
-              <Link href="/guide" className="text-sm font-medium text-accent underline-offset-2 hover:underline">
-                How Løype works
-              </Link>
-            </div>
-          }
-        />
+      {!modes.running || (!connected && acts.length === 0) ? (
+        <div className="stagger space-y-3">
+          {modes.strength && <ResumeBanner />}
+          {modes.strength && <NextStrength today={today} />}
+          {modes.running ? (
+            <EmptyState
+              icon={<Watch size={22} />}
+              title="Connect your watch to get started"
+              action={
+                <div className="flex flex-col items-center gap-3">
+                  <ButtonLink href="/welcome">Set up Løype</ButtonLink>
+                  <Link href="/guide" className="text-sm font-medium text-accent underline-offset-2 hover:underline">
+                    How Løype works
+                  </Link>
+                </div>
+              }
+            />
+          ) : (
+            <StrengthToday today={today} unit={modes.unit} />
+          )}
+        </div>
       ) : (
         <div className="stagger space-y-3">
-          <SetupPrompt />
-          <NextWorkout today={today} />
+          {modes.running && <SetupPrompt />}
+          {modes.strength && <ResumeBanner />}
+          {/* your main focus comes first */}
+          {modes.strength && modes.focus === "strength" && <NextStrength today={today} />}
+          {modes.running && <NextWorkout today={today} />}
+          {modes.strength && modes.focus !== "strength" && <NextStrength today={today} />}
           <RouteSuggestion today={today} />
           {insight && <InsightCard insight={insight} />}
           {race && status && race.raceDate && <RaceGoalCard goal={race} status={status} week={wk ? { index: wk.index, total: planWeeks.length } : null} />}
@@ -173,6 +194,7 @@ export default async function TodayPage() {
               </div>
               <div className="flex gap-5 pb-1 text-right">
                 <Stat size="sm" label="Runs" value={current.runs} />
+                {modes.strength && <Stat size="sm" label="Lifts" value={liftsThisWeek} />}
                 <Stat size="sm" label="Time" value={formatDuration(current.movingS)} />
               </div>
             </div>

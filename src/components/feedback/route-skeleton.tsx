@@ -33,6 +33,14 @@ const MORE_TITLES: Record<string, string> = {
   integrations: "Integrations",
   shoes: "Shoes",
   data: "Your data",
+  training: "Training types",
+};
+
+const STRENGTH_TITLES: Record<string, string> = {
+  exercises: "Exercises",
+  import: "Import from Strong",
+  program: "Strength program",
+  routines: "Routine",
 };
 
 const PLAN_TITLES: Record<string, string> = {
@@ -67,6 +75,15 @@ export function layoutFor(path: string): Layout {
       return titled("Week in review", <ChartsBody />, { href: "/progress/weeks", label: "Weekly recaps" });
     case "more":
       return sub ? titled(MORE_TITLES[sub] ?? "More", <FormBody />, { href: "/more", label: "More" }) : titled("More", <ListBody rows={7} icon />);
+    case "strength":
+      if (!sub) return titled("Strength", <TodayBody />);
+      if (sub === "workout") return untitled({ href: "/strength", label: "Strength" }, <DetailBody />);
+      if (sub === "exercises" && !leaf) return titled("Exercises", <ListBody rows={8} icon />, { href: "/strength", label: "Strength" });
+      if (sub === "exercises" && leaf === "new") return titled("New exercise", <FormBody />, { href: "/strength/exercises", label: "Exercises" });
+      if (sub === "exercises") return untitled({ href: "/strength/exercises", label: "Exercises" }, <DetailBody />);
+      if (sub === "routines" && leaf === "new") return titled("New routine", <FormBody />, { href: "/strength", label: "Strength" });
+      if (sub === "sessions" || sub === "routines") return untitled({ href: "/strength", label: "Strength" }, <DetailBody />);
+      return titled(STRENGTH_TITLES[sub] ?? "Strength", <FormBody />, { href: "/strength", label: "Strength" });
     case "coach":
       return titled("Coach", <ChatBody />);
     default:

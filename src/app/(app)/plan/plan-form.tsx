@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import clsx from "clsx";
 import type { AthleteBackground } from "@/lib/onboarding/state";
 import { createPlanAction, type PlanFormState } from "./actions";
@@ -22,7 +22,12 @@ export interface PlanFormDefaults {
 }
 
 export function PlanForm({ defaults }: { defaults: PlanFormDefaults }) {
-  const [state, action, pending] = useActionState<PlanFormState, FormData>(createPlanAction, {});
+  const [state, action, saving] = useActionState<PlanFormState, FormData>(createPlanAction, {});
+  const pending = saving || !!state.created;
+  useEffect(() => {
+    // a full load, so no screen fetched before the plan existed is reused
+    if (state.created) window.location.assign("/plan");
+  }, [state.created]);
   const [kind, setKind] = useState("half");
   const [runDays, setRunDays] = useState<number[]>(defaults.runDays);
   const isRace = ["5k", "10k", "half", "marathon", "race"].includes(kind);

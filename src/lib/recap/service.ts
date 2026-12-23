@@ -6,6 +6,8 @@ import { raceGoalFromRow } from "../race/goal";
 import { predictRace, raceStatus } from "../race/status";
 import { livePlanProjection } from "../race/projection";
 import type { PlanWeek } from "../planning/types";
+import { exerciseName } from "../strength/library";
+import { loadLibrary, loadModes } from "../strength/service";
 import { RECAP_VERSION, buildWeekRecap, snapshotFromHistory, snapshotFromModel, type EstimateSnapshot, type RaceSnap, type WeekRecap } from "./build";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -112,6 +114,12 @@ export function restateEstimates(old: EstimateSnapshot, snap: EstimateSnapshot):
   };
 }
 
+/** Exercises you set a record in that week. */
+async function weekRecords(db: SupabaseClient, userId: string, from: string, to: string): Promise<string[]> {
+  const [lib, { data }] = await Promise.all([loadLibrary(db, userId), db.from("strength_sets").select("exercise_id").eq("user_id", userId).eq("is_pr", true).gte("date", from).lte("date", to).order("date")]);
+  return [...new Set(((data ?? []) as any[]).map((r) => r.exercise_id as string))].map((id) => exerciseName(lib, id));
+}
+
 async function recapForWeek(
   db: SupabaseClient,
   userId: string,
@@ -143,7 +151,13 @@ async function recapForWeek(
     .gte("local_date", from)
     .lte("local_date", we);
   const runs = (acts ?? []) as any[];
-  if (!existing && !runs.length && !plan) return null;
+  const [modes, { data: liftRows }] = await Promise.all([
+    loadModes(db, userId),
+    db.from("strength_sessions").select("id, date, title, status, program_id, set_count, total_volume_kg, duration_s").eq("user_id", userId).gte("date", from).lte("date", we),
+  ]);
+  const lifts = modes.strength ? ((liftRows ?? []) as any[]) : [];
+  if (!existing && !(modes.running && (runs.length || plan)) && !lifts.length) return null;
+  const records = lifts.some((l) => l.status === "completed" && l.date >= ws) ? await weekRecords(db, userId, ws, we) : [];
 
   const [{ data: fs }, { data: wos }, { data: earlier }] = await Promise.all([
     db.from("fitness_state").select("model_version, as_of, output").eq("user_id", userId).maybeSingle(),
@@ -253,6 +267,17 @@ async function recapForWeek(
     current,
     previous,
     comparedWith,
+    modes: { running: modes.running, strength: modes.strength },
+    lifts: lifts.map((l) => ({
+      date: l.date,
+      title: l.title,
+      status: l.status,
+      planned: l.program_id != null || l.status !== "completed",
+      sets: l.set_count ?? 0,
+      volumeKg: l.total_volume_kg ?? 0,
+      minutes: (l.duration_s ?? 0) / 60,
+    })),
+    records,
   });
 
   if (existing) {

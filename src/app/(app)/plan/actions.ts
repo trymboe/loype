@@ -28,6 +28,7 @@ function parseTime(v: string): number | null {
 
 export interface PlanFormState {
   error?: string;
+  created?: boolean;
 }
 
 const RACE_KINDS: GoalKind[] = ["5k", "10k", "half", "marathon", "race"];
@@ -122,9 +123,8 @@ export async function createPlanAction(_prev: PlanFormState, form: FormData): Pr
   } catch (e) {
     return { error: `Could not create the plan: ${e instanceof Error ? e.message : String(e)}` };
   }
-  revalidatePath("/plan");
-  revalidatePath("/");
-  redirect("/plan");
+  // the form opens the plan itself: swapping /plan for /plan in this response can hang on "Building your plan…"
+  return { created: true };
 }
 
 export interface GoalEditState {

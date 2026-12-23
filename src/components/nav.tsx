@@ -3,23 +3,11 @@
 import Link from "@/components/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Activity, CalendarDays, LineChart, Map as MapIcon, MessageCircle, Ellipsis, Sun } from "lucide-react";
+import { MessageCircle } from "lucide-react";
+import { bottomItems, sideItems } from "./nav-items";
 import clsx from "clsx";
 import { LogoMark, Wordmark } from "./logo";
 import { SyncButton } from "./sync/sync-button";
-
-const ITEMS = [
-  { href: "/", label: "Today", icon: Sun },
-  { href: "/plan", label: "Plan", icon: CalendarDays },
-  { href: "/progress", label: "Progress", icon: LineChart },
-  { href: "/activities", label: "Activities", icon: Activity },
-  { href: "/routes", label: "Routes", icon: MapIcon },
-  { href: "/more", label: "More", icon: Ellipsis },
-];
-
-const COACH = { href: "/coach", label: "Coach", icon: MessageCircle };
-/** Desktop shows Coach in the list; on phones it's the floating button (the bottom bar is full). */
-const SIDE_ITEMS = [...ITEMS.slice(0, 5), COACH, ITEMS[5]];
 
 function isActive(path: string, href: string) {
   return href === "/" ? path === "/" : path.startsWith(href);
@@ -41,15 +29,16 @@ function useActiveTab() {
   };
 }
 
-export function BottomNav() {
+export function BottomNav({ strength = false }: { strength?: boolean }) {
   const tabs = useActiveTab();
+  const items = bottomItems(strength);
   return (
     <nav
       aria-label="Main"
       className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--hairline)] bg-bg/80 pb-[env(safe-area-inset-bottom)] backdrop-blur-2xl backdrop-saturate-150 md:hidden"
     >
       <ul className="mx-auto grid max-w-lg grid-cols-6 px-1">
-        {ITEMS.map(({ href, label, icon: Icon }) => {
+        {items.map(({ href, label, icon: Icon }) => {
           const active = tabs.active(href);
           return (
             <li key={href}>
@@ -73,7 +62,7 @@ export function BottomNav() {
   );
 }
 
-export function SideNav() {
+export function SideNav({ strength = false, running = true }: { strength?: boolean; running?: boolean }) {
   const tabs = useActiveTab();
   return (
     <nav aria-label="Main" className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col gap-0.5 border-r border-[var(--hairline)] px-3 py-6 md:flex">
@@ -81,7 +70,7 @@ export function SideNav() {
         <LogoMark size={28} />
         <Wordmark />
       </Link>
-      {SIDE_ITEMS.map(({ href, label, icon: Icon }) => {
+      {sideItems(strength, running).map(({ href, label, icon: Icon }) => {
         const active = tabs.active(href);
         return (
           <Link
@@ -109,7 +98,8 @@ export function SideNav() {
 /** Phone-only shortcut to the coach, floating above the bottom bar. */
 export function CoachButton() {
   const path = usePathname();
-  if (path.startsWith("/coach")) return null;
+  // and not over the rest timer while you log a workout
+  if (path.startsWith("/coach") || path.startsWith("/strength/workout")) return null;
   return (
     <Link
       href="/coach"

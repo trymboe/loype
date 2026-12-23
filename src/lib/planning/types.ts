@@ -37,6 +37,16 @@ export interface Goal {
   targetWeeklyKm: number | null;
 }
 
+/** Lifting days the running plan makes room for (see strength/lift-days.ts). */
+export interface LiftAround {
+  /** 0 = Monday … 6 = Sunday, the same every week */
+  days: number[];
+  /** share of the sessions that are heavy on the legs, 0–1 */
+  legs: number;
+  /** strength first: runs give way clearly; otherwise lifting only settles ties */
+  firm: boolean;
+}
+
 export interface PlanConfig {
   startDate: string;
   /** start on startDate even when the race is further away than the usual longest plan */
@@ -72,6 +82,8 @@ export interface PlanConfig {
   baselineTimeTrial?: boolean;
   /** days the time trial must not land on when a plan is recalculated (already run or kept); never stored */
   timeTrialBlockedDates?: string[];
+  /** lifting days the runs were placed around; missing means none */
+  lift?: LiftAround | null;
 }
 
 export interface Baseline {

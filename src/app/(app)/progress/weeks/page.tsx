@@ -102,7 +102,7 @@ export default async function WeeklyRecapsPage() {
                     <p className="text-xs text-muted">{weekRange(r.recap)}</p>
                     <p className="truncate text-[0.9375rem] font-medium">{r.recap.headline}</p>
                   </div>
-                  <span className="shrink-0 text-[0.8125rem] text-muted tabular-nums">{r.recap.volume.km.toFixed(1)} km</span>
+                  <span className="shrink-0 text-[0.8125rem] text-muted tabular-nums">{r.recap.strength && (r.recap.modes?.running === false || !r.recap.volume.runs) ? `${r.recap.strength.sets} sets` : `${r.recap.volume.km.toFixed(1)} km`}</span>
                   <ChevronRight size={18} className="shrink-0 text-subtle" />
                 </Link>
               </li>

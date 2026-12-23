@@ -21,7 +21,7 @@ import {
 } from "./estimate";
 import { loadSeries, rampRate, type LoadDay } from "./load";
 import { derivePhysiology, hrZones, type HrZone, type Physiology, type ProfileInput, type WellnessPoint } from "./physiology";
-import { scoreRun, trimpFromAverage, type RunRecord } from "./scoring";
+import { scoreRun, strengthTrimp, trimpFromAverage, type RunRecord } from "./scoring";
 import type { PaceZone } from "./vdot";
 
 export interface OtherActivity {
@@ -30,6 +30,9 @@ export interface OtherActivity {
   type: string;
   durationS: number | null;
   avgHr: number | null;
+  /** a strength workout: load also counts how hard you said it was */
+  strength?: boolean;
+  rpe?: number | null;
 }
 
 export interface ModelInput {
@@ -93,7 +96,7 @@ export function runModel(input: ModelInput): ModelOutput {
     id: o.id,
     date: o.date,
     type: o.type,
-    trimp: o.durationS && o.avgHr ? trimpFromAverage(o.durationS, o.avgHr, physiology) : null,
+    trimp: o.strength ? strengthTrimp(o, physiology) : o.durationS && o.avgHr ? trimpFromAverage(o.durationS, o.avgHr, physiology) : null,
   }));
   const firstDate = [...runs.map((r) => r.date), ...others.map((o) => o.date)].sort()[0] ?? asOf;
   const load = loadSeries(

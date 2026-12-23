@@ -3,6 +3,8 @@ import type { DerivedActivity } from "../analytics/summarize";
 import type { NormalizedActivity } from "../fit/types";
 import { VERSIONS } from "../analytics/versions";
 import { fetchAll } from "../db/paginate";
+import { STRENGTH_TYPES } from "../integrations/garmin/summary";
+import { importWatchStrength, recordingFrom } from "../strength/watch";
 import { defaultShoeIdFor } from "../shoes/service";
 import type { IngestRepo, JobCounters, JobKind, RawSourceRow, SyncJob, WellnessObservation } from "./types";
 
@@ -339,6 +341,32 @@ export class SupabaseIngestRepo implements IngestRepo {
       );
     }
     return activityId;
+  }
+
+  async saveStrength(raw: RawSourceRow, a: NormalizedActivity) {
+    return importWatchStrength(this.db, this.userId, recordingFrom(raw, a, localDate(a.startTime, a.utcOffsetS, this.timezone)));
+  }
+
+  async requeueStrength() {
+    const rows = check(
+      await this.db
+        .from("raw_activity_sources")
+        .select("id, summary")
+        .eq("user_id", this.userId)
+        .eq("provider", this.provider)
+        .eq("status", "skipped_type")
+        .in("activity_type", STRENGTH_TYPES)
+        .is("last_error", null)
+        .limit(500),
+    ) as { id: string; summary: any }[] | null;
+    // manual entries and Strava stubs on Intervals.icu have no recording behind them
+    const empty = (r: { summary: any }) => r.summary?.manual === true || r.summary?.source === "STRAVA";
+    const ids = (rows ?? []).filter((r) => !empty(r)).map((r) => r.id);
+    const none = (rows ?? []).filter(empty).map((r) => r.id);
+    // in small groups: the ids travel in the request URL
+    for (let i = 0; i < ids.length; i += 100) check(await this.db.from("raw_activity_sources").update({ status: "discovered" }).in("id", ids.slice(i, i + 100)).eq("user_id", this.userId));
+    for (let i = 0; i < none.length; i += 100) check(await this.db.from("raw_activity_sources").update({ last_error: "No recording to import" }).in("id", none.slice(i, i + 100)).eq("user_id", this.userId));
+    return ids.length;
   }
 
   async saveWellness(obs: WellnessObservation[]) {

@@ -14,13 +14,14 @@ import { HARD_TYPES, WORKOUT_LABEL, type WorkoutType } from "../planning/types";
 import type { PlanConfig } from "../planning/types";
 import { routeFromActivity } from "../routes/from-activity";
 import { metricLine, routeLine, runLine, weekLine, weeklyTotals, workoutLine } from "./format";
+import { isStrengthTool, runStrengthTool, STRENGTH_TOOL_STATUS, STRENGTH_TOOLS, strengthSchemas, type StrengthUndo } from "./strength-tools";
 import { loadActivePlan, loadMetricHistory, loadPlanWorkouts, loadRoutes, loadRuns, toWorkoutRow } from "./data";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 /** Something the coach changed, recorded on the message so the chat can show it and undo plan changes. */
 export interface CoachAction {
-  kind: "plan" | "route" | "run";
+  kind: "plan" | "route" | "run" | "strength";
   summary: string;
   planId?: string;
   /** the plan version before this change: undo restores it */
@@ -30,6 +31,8 @@ export interface CoachAction {
   prevGoal?: { name: string | null; target_time_s: number | null; target_weekly_km: number | null };
   /** the plan's weeks, settings and replaced workouts before its start date was moved */
   restart?: PlanRestartUndo;
+  /** strength training as it was before this change */
+  strength?: StrengthUndo;
 }
 
 export interface ToolContext {
@@ -138,6 +141,7 @@ const schemas = {
     notes: z.string().max(2000).nullable(),
   }),
   set_run_type: z.object({ activity_id: ID, classification: z.enum(CLASSES).nullable() }),
+  ...strengthSchemas,
 };
 
 export type ToolName = keyof typeof schemas;
@@ -285,6 +289,7 @@ export const TOOLS: OpenAI.Responses.FunctionTool[] = [
     obj({ activity_id: s("Run id"), rpe: { type: "integer", description: "1-10" }, legs: { type: ["string", "null"], enum: ["fresh", "normal", "heavy", "sore", null] }, notes: ns("Notes, or null") }),
   ),
   fn("set_run_type", "Correct the type of a run (the fitness model then recalculates), or null to go back to the automatic type.", obj({ activity_id: s("Run id"), classification: { type: ["string", "null"], enum: [...CLASSES, null] } })),
+  ...STRENGTH_TOOLS,
 ];
 
 /** Short status shown in the chat while a tool runs. */
@@ -315,6 +320,7 @@ export const TOOL_STATUS: Record<ToolName, string> = {
   delete_route: "Deleting the route",
   save_run_feedback: "Saving your check-in",
   set_run_type: "Updating the run",
+  ...STRENGTH_TOOL_STATUS,
 };
 
 export const isToolName = (n: string): n is ToolName => n in schemas;
@@ -325,6 +331,7 @@ export async function runTool(name: string, rawInput: unknown, ctx: ToolContext)
   const parsed = schemas[name].safeParse(rawInput);
   if (!parsed.success) throw new ToolInputError(parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
   const input: any = parsed.data;
+  if (isStrengthTool(name)) return runStrengthTool(name, input, ctx);
   switch (name) {
     case "get_runs": {
       const { from, to } = orderRange(input.from, input.to, 800);

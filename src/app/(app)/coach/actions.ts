@@ -21,6 +21,7 @@ export async function undoCoachAction(messageIds: string[]): Promise<{ ok?: bool
   }
   revalidatePath("/plan", "layout");
   revalidatePath("/coach");
+  revalidatePath("/strength", "layout");
   revalidatePath("/");
   return { ok: true };
 }

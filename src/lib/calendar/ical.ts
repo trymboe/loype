@@ -17,6 +17,8 @@ export interface FeedWorkout {
   key: boolean;
   status: "planned" | "completed" | "skipped" | "missed";
   updatedAt: string | null;
+  /** app path when it isn't a running workout (strength sessions open their own page) */
+  path?: string;
 }
 
 export interface FeedRace {
@@ -148,7 +150,7 @@ export function buildCalendar(workouts: FeedWorkout[], races: FeedRace[], opts: 
   const sorted = [...workouts].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
   for (const w of sorted) {
     if (w.status === "skipped" || w.type === "rest") continue;
-    const url = `${base}/plan/workouts/${w.id}`;
+    const url = `${base}${w.path ?? `/plan/workouts/${w.id}`}`;
     const desc = [
       w.objective,
       w.steps.length ? ["", ...describeSteps(w.steps)].join("\n") : "",
@@ -160,14 +162,14 @@ export function buildCalendar(workouts: FeedWorkout[], races: FeedRace[], opts: 
       .join("\n");
     lines.push(
       "BEGIN:VEVENT",
-      `UID:workout-${w.id}@loype`,
+      `UID:${w.type === "strength" ? "strength" : "workout"}-${w.id}@loype`,
       `DTSTAMP:${stamp}`,
       ...(w.updatedAt ? [`LAST-MODIFIED:${utcStamp(new Date(w.updatedAt))}`] : []),
       ...eventTiming(w.date, w.durationS, opts),
       `SUMMARY:${escapeText(summaryFor(w))}`,
       `DESCRIPTION:${escapeText(desc)}`,
       `URL:${url}`,
-      `CATEGORIES:${escapeText(w.key ? "Running,Key session" : "Running")}`,
+      `CATEGORIES:${escapeText(w.type === "strength" ? "Strength" : w.key ? "Running,Key session" : "Running")}`,
       "TRANSP:TRANSPARENT",
       ...(w.status === "completed" ? ["STATUS:CONFIRMED"] : []),
       "END:VEVENT",

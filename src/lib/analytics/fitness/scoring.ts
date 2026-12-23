@@ -79,6 +79,21 @@ export function trimpFromAverage(durationS: number, avgHr: number, p: Physiology
   return Math.round((durationS / 60) * x * p.trimpK.a * Math.exp(p.trimpK.b * x) * 10) / 10;
 }
 
+/**
+ * TRIMP for a strength workout. Heart rate understates heavy lifting (short efforts, long rests), so how
+ * hard you said it was counts too, and the higher of the two is used. Effort 1–10 is read as a heart-rate
+ * reserve fraction of 30 % + 5 % per point, so a session rated 7 weighs about as much per minute as an easy
+ * run. That mapping is Løype's own estimate, after the session-RPE method (Foster 2001).
+ */
+export function strengthTrimp(o: { durationS: number | null; avgHr: number | null; rpe?: number | null }, p: Physiology): number | null {
+  if (!o.durationS) return null;
+  const hr = o.avgHr ? trimpFromAverage(o.durationS, o.avgHr, p) : null;
+  if (o.rpe == null) return hr;
+  const x = 0.3 + 0.05 * o.rpe;
+  const effort = Math.round((o.durationS / 60) * x * p.trimpK.a * Math.exp(p.trimpK.b * x) * 10) / 10;
+  return Math.max(hr ?? 0, effort);
+}
+
 const steadySpeedMpm = (f: RunFeatures) => (f.steady && f.steady.movingS > 0 ? (f.steady.distanceM / f.steady.movingS) * 60 : null);
 
 export function scoreRun(run: RunRecord, p: Physiology, ctx: { vdot: number | null; medianRecentMovingS: number | null }): RunScore {

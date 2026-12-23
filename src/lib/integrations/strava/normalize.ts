@@ -59,6 +59,7 @@ function sportOf(a: StravaSummaryActivity): { sport: string; subSport: string | 
   if (t === "VirtualRun") return { sport: "running", subSport: "virtual_activity" };
   if (t === "Run") return { sport: "running", subSport: a.trainer ? "treadmill" : "generic" };
   if (t === "Walk") return { sport: "walking", subSport: null };
+  if (t === "WeightTraining") return { sport: "training", subSport: "strengthTraining" };
   if (t === "Hike") return { sport: "hiking", subSport: null };
   return { sport: (t ?? "unknown").toLowerCase(), subSport: null };
 }

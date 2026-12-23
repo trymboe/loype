@@ -7,6 +7,7 @@ import { env } from "../env";
 import { activePlan, refreshFutureWeeks, restoreVersion, undoPlanRestart } from "../planning/service";
 import { buildSnapshot } from "./data";
 import { cleanAnthropicBlocks, coachClients, normaliseAnthropic, normaliseOpenAI, primaryModel, providerOrder, replayable, toAnthropicMessages, type CoachClients, type Provider } from "./llm";
+import { undoStrength } from "./strength-tools";
 import { PROMPT_VERSION, SYSTEM_PROMPT } from "./prompt";
 import { isToolName, runTool, TOOL_STATUS, TOOLS, ToolInputError, type CoachAction, type ToolContext } from "./tools";
 
@@ -353,8 +354,10 @@ export async function undoCoachActions(db: SupabaseClient, userId: string, messa
   const { data: rows } = await db.from("coach_messages").select("id, actions, undone_at, seq, conversation_id").in("id", messageIds).eq("user_id", userId).order("seq");
   if (!rows?.length) return { error: "Nothing to undo" };
   if (rows.some((r: any) => r.undone_at)) return { error: "Already undone" };
-  const actions = rows.flatMap((r: any) => (r.actions ?? []) as CoachAction[]).filter((a) => a.kind === "plan" && a.planId && a.versionBefore != null);
-  if (!actions.length) return { error: "No plan changes to undo" };
+  const all = rows.flatMap((r: any) => (r.actions ?? []) as CoachAction[]);
+  const actions = all.filter((a) => a.kind === "plan" && a.planId && a.versionBefore != null);
+  const strength = all.filter((a) => a.kind === "strength" && a.strength);
+  if (!actions.length && !strength.length) return { error: "No plan changes to undo" };
   const byPlan = new Map<string, CoachAction>();
   for (const a of actions) if (!byPlan.has(a.planId!)) byPlan.set(a.planId!, a);
   for (const [planId, first] of byPlan) {
@@ -380,6 +383,8 @@ export async function undoCoachActions(db: SupabaseClient, userId: string, messa
     if (added.length) await db.from("planned_workouts").delete().in("id", added);
     await restoreVersion(db, userId, planId, first.versionBefore!);
   }
+  // after the runs: a changed strength focus fits both kinds of training together again
+  if (strength.length) await undoStrength(db, userId, strength.map((a) => a.strength!), today);
   await db.from("coach_messages").update({ undone_at: new Date().toISOString() }).in("id", rows.map((r: any) => r.id));
-  return { undone: actions.length };
+  return { undone: actions.length + strength.length };
 }

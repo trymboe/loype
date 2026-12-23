@@ -30,6 +30,8 @@
   --tempo: #d8890a;
   --intervals: #e0344f;
   --long: #7656e6;
+  /* strength training: its own colour so lifting and running read apart at a glance */
+  --strength: #0e8f86;
   --chart-bar: #d9d7cf;
   --grid: rgba(18, 19, 22, 0.06);
   --shadow-card:
@@ -63,6 +65,7 @@
     --tempo: #f2b33d;
     --intervals: #ff4f6d;
     --long: #a48bff;
+    --strength: #2ccfbd;
     --chart-bar: #2b2e34;
     --grid: rgba(255, 255, 255, 0.05);
     --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.035);
@@ -93,6 +96,7 @@
   --color-intervals: var(--intervals);
   --color-tempo: var(--tempo);
   --color-long: var(--long);
+  --color-strength: var(--strength);
   --font-sans: var(--font-sans);
   --font-display: var(--font-sans);
 }

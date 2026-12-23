@@ -40,6 +40,17 @@ export interface NormalizedLap {
   workoutStepIndex: Maybe;
 }
 
+/** One set as the watch recorded it (strength activities). */
+export interface RecordedSet {
+  /** FIT exercise category, e.g. "benchPress"; null when the watch didn't recognise it */
+  category: string | null;
+  /** FIT exercise name within the category, e.g. "barbellBenchPress" */
+  name: string | null;
+  reps: number | null;
+  weightKg: number | null;
+  durationS: number | null;
+}
+
 export interface NormalizedActivity {
   sport: string; // e.g. "running"
   subSport: string | null; // e.g. "treadmill", "trail", "generic"
@@ -63,6 +74,8 @@ export interface NormalizedActivity {
   laps: NormalizedLap[];
   streams: ActivityStreams;
   timerEvents: TimerEvent[];
+  /** work sets of a strength activity */
+  sets?: RecordedSet[];
   /** Non-fatal decoding issues. */
   warnings: string[];
 }
