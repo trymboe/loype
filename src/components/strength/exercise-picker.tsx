@@ -106,6 +106,7 @@ export function ExercisePicker({
   recent = [],
   single = false,
   title = "Add exercises",
+  allowNew = true,
 }: {
   open: boolean;
   onClose: () => void;
@@ -114,6 +115,8 @@ export function ExercisePicker({
   recent?: string[];
   single?: boolean;
   title?: string;
+  /** creating an exercise leaves the page: off where that would lose your work */
+  allowNew?: boolean;
 }) {
   const f = useExerciseFilter(custom, recent);
   const [picked, setPicked] = useState<string[]>([]);
@@ -148,9 +151,13 @@ export function ExercisePicker({
             <X size={20} />
           </button>
           <h2 className="text-[1.0625rem] font-semibold">{title}</h2>
-          <Link href="/strength/exercises/new" className="btn btn-ghost btn-sm -mr-2 px-2 text-accent" aria-label="Create exercise">
-            <Plus size={18} /> New
-          </Link>
+          {allowNew ? (
+            <Link href="/strength/exercises/new" className="btn btn-ghost btn-sm -mr-2 px-2 text-accent" aria-label="Create exercise">
+              <Plus size={18} /> New
+            </Link>
+          ) : (
+            <span className="w-9" />
+          )}
         </div>
         <div className="px-4 pb-2">
           <FilterBar f={f} hasHistory={recent.length > 0} />

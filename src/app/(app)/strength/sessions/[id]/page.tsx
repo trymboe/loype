@@ -18,6 +18,9 @@ export const dynamic = "force-dynamic";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+/** With the year when it isn't this one: history goes back further than that. */
+const longDay = (date: string) => formatDay(date, { weekday: "long", day: "numeric", month: "long", ...(date.slice(0, 4) === todayIn().slice(0, 4) ? {} : { year: "numeric" }) });
+
 export default async function SessionPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ done?: string }> }) {
   const { id } = await params;
   const justDone = (await searchParams).done === "1";
@@ -38,7 +41,7 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
     const exercises = (s.exercises ?? []) as WorkoutExercise[];
     return (
       <>
-        <PageHeader title={s.title} eyebrow={formatDay(s.date, { weekday: "long", day: "numeric", month: "long" })} back={{ href: "/strength", label: "Strength" }} />
+        <PageHeader title={s.title} eyebrow={longDay(s.date)} back={{ href: "/strength", label: "Strength" }} />
         <div className="stagger space-y-3">
           {justDone && (
             <div className="card rise relative overflow-hidden p-5">
@@ -136,7 +139,7 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
     <>
       <PageHeader
         title={s.title}
-        eyebrow={`${formatDay(s.date, { weekday: "long", day: "numeric", month: "long" })}${past && s.status === "planned" ? " · missed" : ""}`}
+        eyebrow={`${longDay(s.date)}${past && s.status === "planned" ? " · missed" : ""}`}
         back={{ href: "/plan", label: "Plan" }}
         action={
           s.status === "planned" ? (

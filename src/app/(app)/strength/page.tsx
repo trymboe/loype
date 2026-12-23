@@ -222,7 +222,7 @@ export default async function StrengthPage({ searchParams }: { searchParams: Pro
         )}
 
         <Card>
-          <CardHeader title="History" />
+          <CardHeader title="History" aside={<Link href="/strength/import" className="font-medium text-accent">Import from Strong</Link>} />
           {(recent ?? []).length ? (
             <ul className="divide-hairline mt-2">
               {(recent ?? []).map((s: any) => (

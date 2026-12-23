@@ -1,5 +1,5 @@
 import Link from "@/components/link";
-import { BookOpen, CalendarDays, ChevronRight, Compass, Download, Dumbbell, Footprints, HeartPulse, KeyRound, Link2, LogOut, Map as MapIcon, Trash2 } from "lucide-react";
+import { BookOpen, CalendarDays, ChevronRight, Compass, Download, Dumbbell, Footprints, HeartPulse, KeyRound, Link2, LogOut, Map as MapIcon, Trash2, Upload } from "lucide-react";
 import { IconTile, PageHeader } from "@/components/ui";
 import { createUserClient } from "@/lib/db/server";
 import { readModes } from "@/lib/strength/modes";
@@ -23,7 +23,12 @@ export default async function MorePage() {
   const db = await createUserClient();
   const { data } = await db.from("athlete_profile").select("preferences").maybeSingle();
   // with strength on, Routes gives its tab to Strength on phones and lives here instead
-  const rows = readModes(data?.preferences).strength ? [{ href: "/routes", icon: MapIcon, color: "var(--good)", label: "Routes", download: false }, ...ROWS] : ROWS;
+  const rows = readModes(data?.preferences).strength
+    ? [
+        { href: "/routes", icon: MapIcon, color: "var(--good)", label: "Routes", download: false },
+        ...ROWS.flatMap((r) => (r.href === "/api/export" ? [{ href: "/strength/import", icon: Upload, color: "var(--strength)", label: "Import from Strong", download: false }, r] : [r])),
+      ]
+    : ROWS;
   return (
     <>
       <PageHeader title="More" />

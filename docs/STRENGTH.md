@@ -74,6 +74,22 @@ replaced, so Undo works. It can't start a program.
 
 The weekly recap covers whichever kinds of training were on that week.
 
+## Import from Strong
+
+`/strength/import` reads Strong's CSV in the browser for a preview and again on the server when importing
+(`strong-import.ts` is pure, `strong-service.ts` writes). It handles both layouts Strong has used (comma and
+semicolon), and asks for kg or lb when the file doesn't say.
+
+- **Matching.** Same movement and same equipment, or it doesn't count as a match. A match never drops data:
+  sets with weight can't go to an exercise that only logs reps. Ambiguous names are listed first to check.
+  Everything else becomes the athlete's own exercise, with equipment and muscles read from the name.
+- **History.** Workouts are stored as finished sessions, so progress, records and suggested weights use them.
+  Records are worked out in the order the workouts happened, and marks on workouts already in the app are
+  updated. A timer left running (over six hours) gives no duration.
+- **Again.** `import_key` (start time and name) makes a second import add only new workouts, with the matches
+  used before. A workout logged in the app at the same time is kept; a bare watch recording gets the sets.
+- **Undo.** The same page removes everything the import added.
+
 ## Not covered yet
 
 Planned strength sessions are not sent to the watch.

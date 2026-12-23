@@ -282,6 +282,8 @@ export interface WorkoutExercise {
   notes?: string | null;
   /** the targets from the plan or routine, shown as hints */
   target?: { repMin: number; repMax: number; weightKg: number | null; durationS?: number | null; reason?: string | null } | null;
+  /** its name in the app it was imported from, so a later import uses the same match */
+  importedAs?: string;
   sets: LoggedSet[];
 }
 

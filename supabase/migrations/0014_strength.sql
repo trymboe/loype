@@ -15,6 +15,8 @@ create table public.custom_exercises (
   secondary_muscles text[] not null default '{}',
   unilateral boolean not null default false,
   cue text,
+  -- the app it was created from in an import, e.g. 'strong'
+  import_source text,
   created_at timestamptz not null default now(),
   archived_at timestamptz
 );
@@ -81,10 +83,14 @@ create table public.strength_sessions (
   calories int,
   -- true while the exercises are only what the watch counted (nothing logged in the app yet)
   watch_only boolean not null default false,
+  -- history from another app: which one, and its key for the workout, so importing again adds only what's new
+  import_source text,
+  import_key text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 create unique index strength_sessions_watch_idx on public.strength_sessions (watch_source_id) where watch_source_id is not null;
+create unique index strength_sessions_import_idx on public.strength_sessions (user_id, import_source, import_key) where import_source is not null;
 create index strength_sessions_user_date_idx on public.strength_sessions (user_id, date);
 -- two page loads scheduling at once must not place the same session twice
 create unique index strength_sessions_program_day on public.strength_sessions (program_id, date) where source = 'program' and status = 'planned';

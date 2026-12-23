@@ -38,6 +38,7 @@ const MORE_TITLES: Record<string, string> = {
 
 const STRENGTH_TITLES: Record<string, string> = {
   exercises: "Exercises",
+  import: "Import from Strong",
   program: "Strength program",
   routines: "Routine",
 };

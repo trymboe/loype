@@ -36,21 +36,28 @@ const setFromRow = (r: any): LoggedSet => ({ kind: r.kind, weightKg: r.weight_kg
 export async function exerciseHistory(db: SupabaseClient, userId: string, ids: string[], opts: { before?: string; excludeSession?: string; perExercise?: number } = {}): Promise<Map<string, PastPerformance[]>> {
   const out = new Map<string, PastPerformance[]>();
   if (!ids.length) return out;
-  let q = db
-    .from("strength_sets")
-    .select("session_id, date, exercise_id, set_index, kind, weight_kg, reps, duration_s, distance_m, rpe, session:strength_sessions(modifier)")
-    .eq("user_id", userId)
-    .in("exercise_id", ids)
-    .order("date", { ascending: false })
-    .order("set_index")
-    .limit(2000);
-  if (opts.before) q = q.lte("date", opts.before);
-  if (opts.excludeSession) q = q.neq("session_id", opts.excludeSession);
-  const { data } = await q;
   const per = opts.perExercise ?? 6;
+  // one query per exercise: with years of history, a shared limit would leave out the ones you do less often
+  const data = (
+    await Promise.all(
+      [...new Set(ids)].map(async (id) => {
+        let q = db
+          .from("strength_sets")
+          .select("session_id, date, exercise_id, set_index, kind, weight_kg, reps, duration_s, distance_m, rpe, session:strength_sessions(modifier)")
+          .eq("user_id", userId)
+          .eq("exercise_id", id)
+          .order("date", { ascending: false })
+          .order("set_index")
+          .limit(per * 25);
+        if (opts.before) q = q.lte("date", opts.before);
+        if (opts.excludeSession) q = q.neq("session_id", opts.excludeSession);
+        return (await q).data ?? [];
+      }),
+    )
+  ).flat();
   const bySession = new Map<string, { ex: string; date: string; modifier: Modifier; sets: LoggedSet[] }>();
   const order: string[] = [];
-  for (const r of (data ?? []) as any[]) {
+  for (const r of data as any[]) {
     const k = `${r.exercise_id}:${r.session_id}`;
     if (!bySession.has(k)) {
       bySession.set(k, { ex: r.exercise_id, date: r.date, modifier: r.session?.modifier ?? "normal", sets: [] });

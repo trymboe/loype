@@ -124,7 +124,7 @@ export default async function ExercisePage({ params }: { params: Promise<{ id: s
               <CardHeader title="Personal records" aside={`${sessions.length} workouts`} />
               <div className="mt-4 grid grid-cols-2 gap-x-5 gap-y-5">
                 {kinds.map((k) => (
-                  <Stat key={k} size="md" label={RECORD_LABEL[k]} value={fmtRecord(k)} hint={recordDate[k] ? formatDay(recordDate[k]!) : undefined} />
+                  <Stat key={k} size="md" label={RECORD_LABEL[k]} value={fmtRecord(k)} hint={recordDate[k] ? formatDay(recordDate[k]!, { day: "numeric", month: "short", year: "numeric" }) : undefined} />
                 ))}
               </div>
             </Card>
