@@ -4,6 +4,7 @@ import { addDaysIso } from "../dates";
 import { fetchAll } from "../db/paginate";
 import type { Step, WorkoutType } from "../planning/types";
 import { strengthSnapshot } from "../strength/coach";
+import { memorySnapshot } from "./memory";
 import { renderSnapshot, weeklyTotals, type MetricPoint, type RouteRow, type RunRow, type SnapshotInput, type WorkoutRow } from "./format";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -172,7 +173,12 @@ export async function buildSnapshot(db: SupabaseClient, userId: string, today: s
   };
   // strength sits next to the running; never let it break the coach
   const strength = await strengthSnapshot(db, userId, today).catch(() => "");
-  return renderSnapshot(input) + strength;
+  // the notes come first: they say who this athlete is before the numbers do
+  const memory = await memorySnapshot(db, userId).catch(() => "");
+  const body = renderSnapshot(input) + strength;
+  if (!memory) return body;
+  const [todayLine, ...rest] = body.split("\n");
+  return [todayLine, "", memory, "", ...rest].join("\n");
 }
 
 /** The athlete's saved routes, favourites first, with the upcoming workouts they're linked to. */

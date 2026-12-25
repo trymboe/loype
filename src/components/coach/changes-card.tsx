@@ -3,16 +3,16 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "@/components/link";
-import { CalendarDays, Check, Dumbbell, Map as MapIcon, Activity, Undo2 } from "lucide-react";
+import { Activity, Brain, CalendarDays, Check, Dumbbell, Map as MapIcon, Undo2 } from "lucide-react";
 import { undoCoachAction } from "@/app/(app)/coach/actions";
 
 export interface Change {
-  kind: "plan" | "route" | "run" | "strength";
+  kind: "plan" | "route" | "run" | "strength" | "memory";
   summary: string;
 }
 
-const ICON = { plan: CalendarDays, route: MapIcon, run: Activity, strength: Dumbbell };
-const canUndo = (kind: Change["kind"]) => kind === "plan" || kind === "strength";
+const ICON = { plan: CalendarDays, route: MapIcon, run: Activity, strength: Dumbbell, memory: Brain };
+const canUndo = (kind: Change["kind"]) => kind === "plan" || kind === "strength" || kind === "memory";
 
 /** What the coach changed in one reply, with Undo for the plan changes. */
 export function ChangesCard({ changes, messageIds, undone: initiallyUndone, busy }: { changes: Change[]; messageIds: string[]; undone: boolean; busy: boolean }) {
@@ -20,15 +20,17 @@ export function ChangesCard({ changes, messageIds, undone: initiallyUndone, busy
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const router = useRouter();
-  const planChanges = changes.some((c) => canUndo(c.kind));
+  const undoable = changes.some((c) => canUndo(c.kind));
+  const planChanges = changes.some((c) => c.kind === "plan" || c.kind === "strength");
+  const memoryOnly = changes.every((c) => c.kind === "memory");
 
   return (
     <div className="card rise overflow-hidden">
       <div className="flex items-center justify-between gap-3 px-4 pt-3.5">
         <p className="label flex items-center gap-1.5">
-          <Check size={14} className="text-good" /> {undone ? "Changes undone" : "Changed for you"}
+          <Check size={14} className="text-good" /> {undone ? "Changes undone" : memoryOnly ? "Noted for later" : "Changed for you"}
         </p>
-        {planChanges && !undone && (
+        {undoable && !undone && (
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -64,6 +66,11 @@ export function ChangesCard({ changes, messageIds, undone: initiallyUndone, busy
       {planChanges && (
         <Link href="/plan" className="block border-t border-[var(--hairline)] px-4 py-2.5 text-sm font-medium text-accent">
           See your plan
+        </Link>
+      )}
+      {memoryOnly && (
+        <Link href="/coach/memory" className="block border-t border-[var(--hairline)] px-4 py-2.5 text-sm font-medium text-accent">
+          See what the coach remembers
         </Link>
       )}
       {error && <p className="px-4 pb-3 text-sm text-danger">{error}</p>}

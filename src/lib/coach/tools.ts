@@ -15,13 +15,14 @@ import type { PlanConfig } from "../planning/types";
 import { routeFromActivity } from "../routes/from-activity";
 import { metricLine, routeLine, runLine, weekLine, weeklyTotals, workoutLine } from "./format";
 import { isStrengthTool, runStrengthTool, STRENGTH_TOOL_STATUS, STRENGTH_TOOLS, strengthSchemas, type StrengthUndo } from "./strength-tools";
+import { isMemoryTool, MEMORY_TOOL_STATUS, MEMORY_TOOLS, memorySchemas, runMemoryTool, type MemoryUndo } from "./memory";
 import { loadActivePlan, loadMetricHistory, loadPlanWorkouts, loadRoutes, loadRuns, toWorkoutRow } from "./data";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 /** Something the coach changed, recorded on the message so the chat can show it and undo plan changes. */
 export interface CoachAction {
-  kind: "plan" | "route" | "run" | "strength";
+  kind: "plan" | "route" | "run" | "strength" | "memory";
   summary: string;
   planId?: string;
   /** the plan version before this change: undo restores it */
@@ -33,12 +34,16 @@ export interface CoachAction {
   restart?: PlanRestartUndo;
   /** strength training as it was before this change */
   strength?: StrengthUndo;
+  /** the coach's notes as they were before this change */
+  memory?: MemoryUndo;
 }
 
 export interface ToolContext {
   db: SupabaseClient;
   userId: string;
   today: string;
+  /** the conversation the tool runs in (memory notes record where they came from) */
+  conversationId?: string;
   /** changes made during this tool round */
   actions: CoachAction[];
 }
@@ -142,6 +147,7 @@ const schemas = {
   }),
   set_run_type: z.object({ activity_id: ID, classification: z.enum(CLASSES).nullable() }),
   ...strengthSchemas,
+  ...memorySchemas,
 };
 
 export type ToolName = keyof typeof schemas;
@@ -290,6 +296,7 @@ export const TOOLS: OpenAI.Responses.FunctionTool[] = [
   ),
   fn("set_run_type", "Correct the type of a run (the fitness model then recalculates), or null to go back to the automatic type.", obj({ activity_id: s("Run id"), classification: { type: ["string", "null"], enum: [...CLASSES, null] } })),
   ...STRENGTH_TOOLS,
+  ...MEMORY_TOOLS,
 ];
 
 /** Short status shown in the chat while a tool runs. */
@@ -321,6 +328,7 @@ export const TOOL_STATUS: Record<ToolName, string> = {
   save_run_feedback: "Saving your check-in",
   set_run_type: "Updating the run",
   ...STRENGTH_TOOL_STATUS,
+  ...MEMORY_TOOL_STATUS,
 };
 
 export const isToolName = (n: string): n is ToolName => n in schemas;
@@ -332,6 +340,7 @@ export async function runTool(name: string, rawInput: unknown, ctx: ToolContext)
   if (!parsed.success) throw new ToolInputError(parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
   const input: any = parsed.data;
   if (isStrengthTool(name)) return runStrengthTool(name, input, ctx);
+  if (isMemoryTool(name)) return runMemoryTool(name, input, ctx);
   switch (name) {
     case "get_runs": {
       const { from, to } = orderRange(input.from, input.to, 800);

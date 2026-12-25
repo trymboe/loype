@@ -20,7 +20,17 @@ Storage and replay:
 
 ## Data the coach sees
 
-Only the signed-in athlete's rows. Each message carries a snapshot (`src/lib/coach/data.ts`, `format.ts`) of the fitness model, recent runs, weekly volume, the plan's last and next 14 days, routes and wellness, with every number labelled measured / calculated / estimated. It's re-sent only when it changed or the day changed. Read tools reach further: runs, run detail, metric history, weekly volume, plan workouts, plan history, wellness, routes.
+Only the signed-in athlete's rows. Each message carries a snapshot (`src/lib/coach/data.ts`, `format.ts`) of the coach's notes about the athlete, the fitness model, recent runs, weekly volume, the plan's last and next 14 days, routes and wellness, with every number labelled measured / calculated / estimated. It's re-sent only when it changed or the day changed. Read tools reach further: runs, run detail, metric history, weekly volume, plan workouts, plan history, wellness, routes.
+
+## Memory across conversations (`src/lib/coach/memory.ts`)
+
+Each conversation replays its own full history, but a new conversation starts from scratch except for the coach's notes about the athlete (`coach_memories`, migration 0015). The notes are the first section of the snapshot, grouped by category (health, goals, schedule, preferences, background, other) with ids and dates, followed by the injury the athlete wrote during setup, if any.
+
+- The coach keeps them itself with `update_memory` (add, update, remove; up to 12 changes per call, checked as a whole so one bad change leaves everything as it was). The prompt's Memory section says what is worth a note (lasting things the app's data doesn't already hold: injuries and niggles, life and schedule, goals and motivation, preferences, background) and what isn't (runs, plan, settings, metrics, one-off and passing things), and asks it to update or merge rather than add duplicates, to turn a healed injury into history instead of deleting it, and to leave the athlete's own notes alone.
+- Limits: 25 notes of at most 300 characters, so the list stays short enough to go into every conversation.
+- Changes show in the chat's changes card ("Noted for later") with Undo, which puts the notes back as they were.
+- The athlete can read, edit, add and delete notes on Coach → memory (brain icon, also under More). Notes they write are marked as theirs. Deleting training data keeps the notes (like the profile); deleting everything removes them; the export includes them.
+- Run check-ins don't read the notes yet.
 
 ## What it can do (`src/lib/coach/tools.ts`)
 
@@ -41,6 +51,7 @@ Everything the athlete can do in the app for their plan, routes and runs, and a 
 | `respond_to_proposal` | accept or decline a pending adaptation proposal |
 | `update_route`, `link_route_to_workout`, `save_run_as_route`, `delete_route` | routes |
 | `save_run_feedback`, `set_run_type` | run check-ins and type corrections |
+| `update_memory` | add, rewrite or remove its notes about the athlete (see Memory) |
 
 Not available: creating or deleting a plan, deleting data, account and password, Garmin connection, drawing routes on the map.
 

@@ -368,6 +368,28 @@ describe("coach conversation loop", async () => {
     expect(await undoCoachActions(db as any, U, transcript[1].actionMessageIds, today)).toEqual({ error: "Already undone" });
   });
 
+  it("remembers what matters across conversations, and undo forgets it again", async () => {
+    const db = seed();
+    const c1 = fakeClient([
+      [{ type: "call", name: "update_memory", args: { changes: [{ action: "add", id: null, category: "health", text: "Left Achilles sore after hill reps since 2026-11-03." }] } }],
+      [{ type: "text", text: "Noted. Let's keep hills out for now." }],
+    ]);
+    await turn(db, c1, "My left Achilles has been sore since the hill session yesterday.");
+    const conv1 = db.rows("coach_conversations")[0];
+    expect(db.rows("coach_memories")).toEqual([expect.objectContaining({ user_id: U, category: "health", source: "coach", conversation_id: conv1.id })]);
+    const t1 = await loadTranscript(db as any, U, conv1.id);
+    expect(t1[1].actions).toEqual([expect.objectContaining({ kind: "memory", summary: expect.stringMatching(/^Remembered: Left Achilles/) })]);
+
+    // a brand-new conversation starts with the note
+    const c2 = fakeClient([[{ type: "text", text: "How's the Achilles?" }]]);
+    await turn(db, c2, "What should I do this week?");
+    expect(c2.requests[0].input[0].content[0].text).toMatch(/<athlete_data>[\s\S]*Your notes about the athlete[\s\S]*Health and injuries:\n- \[[0-9a-f-]+\] Left Achilles sore/);
+
+    // undo under the first reply takes the note away again
+    expect(await undoCoachActions(db as any, U, t1[1].actionMessageIds, today)).toEqual({ undone: 1 });
+    expect(db.rows("coach_memories")).toHaveLength(0);
+  });
+
   it("undo removes sessions the coach added", async () => {
     const db = seed();
     const client = fakeClient([[{ type: "call", name: "add_workout", args: { date: "2026-11-12", type: "easy", minutes: 30, intensity: null, confirmed: false } }], [{ type: "text", text: "Added." }]]);
