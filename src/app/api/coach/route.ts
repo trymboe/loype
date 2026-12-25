@@ -1,11 +1,10 @@
 import { after, NextResponse, type NextRequest } from "next/server";
-import Anthropic from "@anthropic-ai/sdk";
-import OpenAI from "openai";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { todayIn } from "@/lib/dates";
 import { createAdminClient, getSessionUser } from "@/lib/db/server";
 import { checkinContext } from "@/lib/coach/checkin";
+import { friendly } from "@/lib/coach/errors";
 import { coachConfigured, loadTranscript, runCoachTurn, turnInProgress, type CoachEvent } from "@/lib/coach/service";
 import { userTimezone } from "@/lib/user-tz";
 
@@ -18,19 +17,6 @@ const Body = z.object({
   /** a follow-up opened from this run's check-in */
   activityId: z.string().uuid().nullish(),
 });
-
-function friendly(err: unknown): string {
-  // Claude errors only reach here when there's no OpenAI fallback (or it failed too)
-  if (err instanceof Anthropic.AuthenticationError) return "The Anthropic API key was rejected. Check ANTHROPIC_API_KEY in Vercel.";
-  if (err instanceof Anthropic.RateLimitError) return "The coach is rate-limited or out of API credit right now. Check your Anthropic billing, or try again in a minute.";
-  if (err instanceof Anthropic.APIConnectionError) return "Couldn't reach the Anthropic API. Try again.";
-  if (err instanceof Anthropic.APIError) return `The Anthropic API returned an error (${err.status ?? "unknown"}). Try again.`;
-  if (err instanceof OpenAI.AuthenticationError) return "The OpenAI API key was rejected. Check OPENAI_API_KEY in Vercel.";
-  if (err instanceof OpenAI.RateLimitError) return "The coach is rate-limited or out of API credit right now. Check your OpenAI billing, or try again in a minute.";
-  if (err instanceof OpenAI.APIConnectionError) return "Couldn't reach the OpenAI API. Try again.";
-  if (err instanceof OpenAI.APIError) return `The OpenAI API returned an error (${err.status ?? "unknown"}). Try again.`;
-  return "Something went wrong while the coach was answering. Try again.";
-}
 
 /** Heartbeat while the coach thinks or runs tools: mobile networks drop connections that go quiet. */
 const PING_MS = 8000;
