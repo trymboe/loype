@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { trainingPaces, predictTimeS } from "@/lib/analytics/fitness/vdot";
@@ -244,12 +244,11 @@ describe("coach data formatting", () => {
       plan: null,
       workouts: [],
       proposals: [],
-      wellness: [],
     };
     const text = renderSnapshot(s);
     expect(text).toMatch(/WITHHELD — Not enough runs/);
     expect(text).toMatch(/No active plan/);
-    expect(text).toMatch(/No wellness data synced/);
+    expect(text).toMatch(/get_wellness/);
     expect(text).not.toMatch(/Race predictions/);
   });
 });
@@ -555,6 +554,8 @@ function fakeClaude(script: ClaudeStep[]) {
 
 describe("coach on Claude", async () => {
   vi.stubEnv("OPENAI_API_KEY", "test");
+  // every message on the senior model; the router has its own tests
+  beforeEach(() => vi.stubEnv("COACH_ROUTER", "off"));
   const { runCoachTurn, loadTranscript } = await import("@/lib/coach/service");
   const { normaliseAnthropic } = await import("@/lib/coach/llm");
   const turn = async (db: FakeDb, clients: any, text: string, conversationId: string | null = null) => {
@@ -691,6 +692,127 @@ describe("coach on Claude", async () => {
       { role: "user", content: [{ type: "text", text: "a" }] },
       { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "get_routes", input: {} }] },
       { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "Not run: the reply was interrupted.", is_error: true }, { type: "text", text: "b" }, { type: "text", text: "c" }] },
+    ]);
+  });
+});
+
+describe("coach router", async () => {
+  vi.stubEnv("OPENAI_API_KEY", "test");
+  beforeEach(() => vi.stubEnv("COACH_ROUTER", "on"));
+  const { runCoachTurn, loadTranscript } = await import("@/lib/coach/service");
+  const { chooseTier, compactHistory, sessionStart } = await import("@/lib/coach/router");
+  const turn = async (db: FakeDb, clients: any, text: string, conversationId: string | null = null) => {
+    const events: any[] = [];
+    for await (const e of runCoachTurn({ db: db as any, userId: U, conversationId, text, today, timezone: "Asia/Ho_Chi_Minh" }, clients)) events.push(e);
+    return events;
+  };
+  const say = (events: any[]) => events.filter((e) => e.type === "text").map((e) => e.delta).join("");
+
+  it("answers everyday questions on the fast model, without the plan-wide tools", async () => {
+    const db = seed();
+    const claude = fakeClaude([[{ type: "call", name: "get_fitness", args: {} }], [{ type: "text", text: "Easy 45 min on Saturday." }]]);
+    const events = await turn(db, { anthropic: claude, openai: null }, "What's on Saturday?");
+    expect(claude.requests.map((r) => r.model)).toEqual(["claude-haiku-5-5", "claude-haiku-5-5"]);
+    const names = claude.requests[0].tools.map((t: any) => t.name);
+    expect(names).toContain("hand_over");
+    expect(names).toContain("edit_workout");
+    expect(names).not.toContain("edit_plan");
+    expect(names).not.toContain("change_plan_settings");
+    expect(claude.requests[0].output_config).toEqual({ effort: "medium" });
+    expect(claude.requests[0].system).toMatch(/# Your role in this chat/);
+    expect(claude.requests[1].messages.at(-1).content[0]).toMatchObject({ type: "tool_result", content: expect.stringMatching(/Fitness model/) });
+    expect(say(events)).toBe("Easy 45 min on Saturday.");
+  });
+
+  it("hands over to the senior model, which carries on from the same history", async () => {
+    const db = seed();
+    const claude = fakeClaude([
+      [{ type: "call", name: "get_plan_overview", args: {} }],
+      [{ type: "call", name: "hand_over", args: { reason: "rework three weeks" } }],
+      [{ type: "text", text: "Here's the new shape." }],
+    ]);
+    const events = await turn(db, { anthropic: claude, openai: null }, "Rework the next three weeks around a trip");
+    expect(claude.requests.map((r) => r.model)).toEqual(["claude-haiku-5-5", "claude-haiku-5-5", "claude-sonnet-5-5"]);
+    const third = claude.requests[2];
+    expect(third.tools.map((t: any) => t.name)).toContain("edit_plan");
+    expect(third.tools.map((t: any) => t.name)).not.toContain("hand_over");
+    expect(third.output_config).toEqual({ effort: "high" });
+    // the fast model's look-up stays in, its handover doesn't
+    expect(third.messages).toHaveLength(3);
+    expect(JSON.stringify(third.messages)).not.toMatch(/hand_over/);
+    expect(events.some((e) => e.type === "status" && e.text === "Thinking it through")).toBe(true);
+    expect(say(events)).toBe("Here's the new shape.");
+    const conv = db.rows("coach_conversations")[0];
+    const t = await loadTranscript(db as any, U, conv.id);
+    expect(t.map((x) => x.text)).toEqual(["Rework the next three weeks around a trip", "Here's the new shape."]);
+
+    // a follow-up in the same session stays with the senior model
+    const claude2 = fakeClaude([[{ type: "text", text: "Done." }]]);
+    await turn(db, { anthropic: claude2, openai: null }, "Yes, do it", conv.id);
+    expect(claude2.requests[0].model).toBe("claude-sonnet-5-5");
+  });
+
+  it("sends health questions straight to the senior model", async () => {
+    expect(chooseTier({ text: "My left knee hurts after the long run", seniorInSession: false }).tier).toBe("senior");
+    expect(chooseTier({ text: "Jeg har vondt i leggen", seniorInSession: false }).tier).toBe("senior");
+    expect(chooseTier({ text: "I'll run tomorrow instead, legg til en økt", seniorInSession: false }).tier).toBe("fast");
+    expect(chooseTier({ text: "Move Thursday to Friday", seniorInSession: false }).tier).toBe("fast");
+    const db = seed();
+    const claude = fakeClaude([[{ type: "text", text: "Let's ease off." }]]);
+    await turn(db, { anthropic: claude, openai: null }, "I've got a sore Achilles");
+    expect(claude.requests[0].model).toBe("claude-sonnet-5-5");
+  });
+
+  it("moves to the senior model when the fast one declines or fails", async () => {
+    const db = seed();
+    const claude = fakeClaude([{ refuse: true }, [{ type: "text", text: "Sure." }]]);
+    const events = await turn(db, { anthropic: claude, openai: fakeClient([]) }, "Hi");
+    expect(claude.requests.map((r) => r.model)).toEqual(["claude-haiku-5-5", "claude-sonnet-5-5"]);
+    expect(say(events)).toBe("Sure.");
+    const claude2 = fakeClaude([{ fail: "529 overloaded" }, [{ type: "text", text: "Hi." }]]);
+    await turn(seed(), { anthropic: claude2, openai: null }, "Hi");
+    expect(claude2.requests.map((r) => r.model)).toEqual(["claude-haiku-5-5", "claude-sonnet-5-5"]);
+  });
+
+  it("sends earlier sessions as text, and replays the current session verbatim", async () => {
+    const db = seed();
+    const claude = fakeClaude([[{ type: "call", name: "edit_workout", args: { workout_id: id(2), action: "skip", date: null, confirmed: false } }], [{ type: "text", text: "Saturday is off." }]]);
+    await turn(db, { anthropic: claude, openai: null }, "Drop Saturday");
+    const conv = db.rows("coach_conversations")[0];
+
+    // within the cache lifetime: verbatim, thinking and tool calls included
+    const warm = fakeClaude([[{ type: "text", text: "Ok." }]]);
+    await turn(db, { anthropic: warm, openai: null }, "Thanks", conv.id);
+    expect(warm.requests[0].messages).toHaveLength(5);
+    expect(JSON.stringify(warm.requests[0].messages)).toMatch(/tool_use/);
+
+    // an hour later: earlier turns as text, with what changed, and a fresh snapshot
+    for (const m of db.rows("coach_messages")) m.created_at = new Date(Date.now() - 3600_000).toISOString();
+    const cold = fakeClaude([[{ type: "text", text: "Morning." }]]);
+    await turn(db, { anthropic: cold, openai: null }, "New day", conv.id);
+    const msgs = cold.requests[0].messages;
+    expect(msgs.slice(0, 4)).toEqual([
+      { role: "user", content: [{ type: "text", text: "Drop Saturday" }] },
+      { role: "assistant", content: [{ type: "text", text: expect.stringMatching(/^Saturday is off\.\n\n\[Changed in the app: .+\]$/) }] },
+      { role: "user", content: [{ type: "text", text: "Thanks" }] },
+      { role: "assistant", content: [{ type: "text", text: "Ok." }] },
+    ]);
+    expect(msgs[4].content[0].text).toMatch(/^<athlete_data>/);
+    expect(JSON.stringify(msgs)).not.toMatch(/tool_use|thinking/);
+  });
+
+  it("finds where the current chat session starts", () => {
+    const at = (min: number) => new Date(Date.UTC(2026, 11, 25, 12, min)).toISOString();
+    const r = (kind: string, min: number) => ({ seq: 0, role: kind === "user" ? "user" : "assistant", kind, content: [], display_text: "x", snapshot_hash: null, created_at: at(min) });
+    const rows = [r("user", 0), r("assistant", 1), r("user", 20), r("assistant", 21), r("user", 23), r("assistant", 24)];
+    const now = (min: number) => new Date(at(min)).getTime();
+    expect(sessionStart(rows, now(26))).toBe(2);
+    expect(sessionStart(rows, now(40))).toBe(rows.length);
+    expect(sessionStart([], now(0))).toBe(0);
+    expect(sessionStart(rows.slice(0, 2), now(2))).toBe(0);
+    expect(compactHistory([{ ...r("user", 0), display_text: "a" }, { ...r("tool_results", 1), actions: [{ summary: "Moved x" }], undone_at: "t" }])).toEqual([
+      { role: "user", content: [{ type: "text", text: "a" }] },
+      { role: "assistant", content: [{ type: "text", text: "[Changed in the app, later undone by the athlete: Moved x]" }] },
     ]);
   });
 });
