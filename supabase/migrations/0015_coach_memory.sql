@@ -17,6 +17,7 @@ create table public.coach_memories (
   updated_at timestamptz not null default now()
 );
 create index coach_memories_user_idx on public.coach_memories (user_id, created_at);
+create index coach_memories_conversation_idx on public.coach_memories (conversation_id);
 create trigger t_coach_memories_touch before update on public.coach_memories for each row execute function public.touch_updated_at();
 
 -- Writes go through the server (service role) after checking the session user.
