@@ -10,6 +10,7 @@ import { cleanAnthropicBlocks, coachClients, normaliseAnthropic, normaliseOpenAI
 import { undoStrength } from "./strength-tools";
 import { undoMemory } from "./memory";
 import { PROMPT_VERSION, SYSTEM_PROMPT } from "./prompt";
+import { chooseTier, compactHistory, FAST_ADDENDUM, HAND_OVER, HAND_OVER_TOOL, SENIOR_ONLY_TOOLS, sessionStart, type StoredRow, type Tier } from "./router";
 import { isToolName, runTool, TOOL_STATUS, TOOLS, ToolInputError, type CoachAction, type ToolContext } from "./tools";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -127,6 +128,19 @@ interface RoundResult {
 
 /** Anthropic tool definitions, from the same schemas the OpenAI tools use. */
 const CLAUDE_TOOLS: Anthropic.Beta.BetaTool[] = TOOLS.map((t) => ({ name: t.name, description: t.description ?? "", input_schema: t.parameters as Anthropic.Beta.BetaTool.InputSchema }));
+/** The fast model's tools: no plan-wide changes, plus the handover to the senior model. */
+const FAST_TOOLS: Anthropic.Beta.BetaTool[] = [...CLAUDE_TOOLS.filter((t) => !SENIOR_ONLY_TOOLS.has(t.name)), HAND_OVER_TOOL];
+
+interface ClaudeSpec {
+  model: string;
+  system: string;
+  tools: Anthropic.Beta.BetaTool[];
+  effort: "medium" | "high";
+}
+
+/** How each Claude tier is called. */
+const claudeSpec = (tier: Tier): ClaudeSpec =>
+  tier === "fast" ? { model: env.fastModel(), system: SYSTEM_PROMPT + FAST_ADDENDUM, tools: FAST_TOOLS, effort: "medium" } : { model: env.claudeModel(), system: SYSTEM_PROMPT, tools: CLAUDE_TOOLS, effort: "high" };
 
 /**
  * Runs one athlete message through the coach and yields events as they
@@ -158,28 +172,38 @@ export async function* runCoachTurn(input: TurnInput, clients: CoachClients = co
   }
   yield { type: "conversation", id: conv.id, title: conv.title };
 
-  // history (append-only replay). Conversations from another model or prompt version
-  // can't be replayed item by item, so they continue from their visible text only.
-  const { data: rows } = await db.from("coach_messages").select("seq, role, kind, content, display_text, snapshot_hash").eq("conversation_id", conv.id).order("seq");
-  const history = rows ?? [];
+  // History. The current chat session (messages less than a cache lifetime apart) is replayed
+  // verbatim, append-only, so its prompt cache keeps hitting. Earlier sessions are sent as their
+  // visible text: their cache has expired, and re-sending every old tool call and result is what
+  // made reopened chats expensive. Conversations from another model or prompt version are all text.
+  const { data: rows } = await db
+    .from("coach_messages")
+    .select("seq, role, kind, content, display_text, snapshot_hash, actions, undone_at, model, created_at")
+    .eq("conversation_id", conv.id)
+    .order("seq");
+  const history = (rows ?? []) as StoredRow[];
   const sameModel = conv.model === pinned && conv.prompt_version === PROMPT_VERSION;
-  /** stored items in replay order: verbatim rows, or plain text for an old conversation */
-  const stored: any[] = sameModel
-    ? history.flatMap((r: any) => (Array.isArray(r.content) ? r.content : []))
-    : history.filter((r: any) => r.display_text && (r.kind === "user" || r.kind === "assistant")).map((r: any) => ({ role: r.role, content: r.display_text }));
+  const start = sameModel ? sessionStart(history, Date.now()) : history.length;
+  const session = history.slice(start);
+  const stored: any[] = [...compactHistory(history.slice(0, start)), ...session.flatMap((r) => (Array.isArray(r.content) ? r.content : []))];
   let seq = history.length ? history[history.length - 1].seq + 1 : 0;
 
+  // the snapshot goes in whenever the replayed part doesn't already hold this exact one
   const snap = await buildSnapshot(db, userId, today, input.timezone);
-  const snapHash = hash(snap.replace(/^Today is .*$/m, ""));
-  const lastSnap = sameModel ? ([...history].reverse().find((r: any) => r.snapshot_hash)?.snapshot_hash ?? null) : null;
-  const dayChanged = !sameModel || !history.some((r: any) => r.snapshot_hash && JSON.stringify(r.content).includes(`Today is ${today}`));
-  const includeSnapshot = snapHash !== lastSnap || dayChanged;
+  const snapHash = hash(snap);
+  const lastSnap = [...session].reverse().find((r) => r.snapshot_hash)?.snapshot_hash ?? null;
+  const includeSnapshot = snapHash !== lastSnap;
   const parts = [
     ...(includeSnapshot ? [`<athlete_data>\n${snap}\n</athlete_data>`] : []),
     ...(input.context ? [`<run_context>\n${input.context}\n</run_context>`] : []),
     input.text,
   ];
   let provider: Provider = order[0];
+  // which Claude model starts: the fast one unless the message is about health, asks for depth,
+  // or follows the senior model's answer in this session
+  const senior = env.claudeModel();
+  const routed = provider === "anthropic" && env.coachRouter();
+  let tier: Tier = routed ? chooseTier({ text: input.text, seniorInSession: session.some((r) => r.kind === "assistant" && !!r.model?.startsWith(senior)) }).tier : "senior";
   const userItem =
     provider === "anthropic"
       ? { role: "user", content: parts.map((text) => ({ type: "text", text })) }
@@ -202,7 +226,7 @@ export async function* runCoachTurn(input: TurnInput, clients: CoachClients = co
     while (!final) {
       let emitted = false;
       try {
-        const gen = provider === "anthropic" ? claudeRound(clients.anthropic!, stored, last) : openaiRound(clients.openai!, stored, last, conv.id);
+        const gen = provider === "anthropic" ? claudeRound(clients.anthropic!, stored, last, claudeSpec(tier)) : openaiRound(clients.openai!, stored, last, conv.id);
         let step = await gen.next();
         while (!step.done) {
           if (step.value.type === "text") emitted = true;
@@ -210,12 +234,23 @@ export async function* runCoachTurn(input: TurnInput, clients: CoachClients = co
           step = await gen.next();
         }
         final = step.value;
-        if (final.refused && !emitted && !final.calls.length && nextProvider(order, provider)) {
+        if (final.refused && !emitted && !final.calls.length && provider === "anthropic" && tier === "fast") {
+          // the fast model has no server-side fallback: the senior model takes the message
+          console.warn("coach: the fast model declined, handing over to the senior model");
+          tier = "senior";
+          final = null;
+        } else if (final.refused && !emitted && !final.calls.length && nextProvider(order, provider)) {
           console.warn(`coach: ${provider} declined the request, falling back`);
           provider = nextProvider(order, provider)!;
           final = null;
         }
       } catch (err) {
+        if (provider === "anthropic" && tier === "fast" && !emitted) {
+          // e.g. the fast model is overloaded: try the senior one before leaving Claude
+          console.warn("coach: the fast model failed, trying the senior model:", err instanceof Error ? err.message : err);
+          tier = "senior";
+          continue;
+        }
         const next = nextProvider(order, provider);
         failures.push({ provider, error: err });
         if (emitted || !next) throw failures.length > 1 ? new CoachProvidersFailed(failures) : err;
@@ -224,6 +259,14 @@ export async function* runCoachTurn(input: TurnInput, clients: CoachClients = co
       }
     }
 
+    if (provider === "anthropic" && tier === "fast" && final.calls.some((c) => c.name === HAND_OVER)) {
+      // The fast model passed the message on. Its round is kept for the transcript and the usage,
+      // but not replayed: the senior model carries on from the same history, which it can read
+      // (it reads the fast model's earlier tool calls and thinking in this turn too).
+      await store({ role: "assistant", kind: "assistant", content: [], display_text: final.text || null, model: final.model, usage: final.usage, stop_reason: HAND_OVER });
+      tier = "senior";
+      continue;
+    }
     await store({ role: "assistant", kind: "assistant", content: final.content, display_text: final.text || null, model: final.model, usage: final.usage, stop_reason: final.stopReason });
     stored.push(...final.content);
     // cut off or declined: a half-written tool call isn't run
@@ -276,19 +319,19 @@ export class CoachProvidersFailed extends Error {
 const nextProvider = (order: Provider[], p: Provider): Provider | null => order[order.indexOf(p) + 1] ?? null;
 
 /** One streamed Claude request. Yields text deltas and tool status. */
-async function* claudeRound(client: Anthropic, stored: any[], finalRound: boolean): AsyncGenerator<CoachEvent, RoundResult> {
+async function* claudeRound(client: Anthropic, stored: any[], finalRound: boolean, spec: ClaudeSpec): AsyncGenerator<CoachEvent, RoundResult> {
   const stream = client.beta.messages.stream({
-    model: env.claudeModel(),
+    model: spec.model,
     max_tokens: 32000,
-    system: SYSTEM_PROMPT,
+    system: spec.system,
     messages: normaliseAnthropic(toAnthropicMessages(stored)),
-    tools: CLAUDE_TOOLS,
+    tools: spec.tools,
     // on the last allowed round the coach must answer with what it has
     tool_choice: { type: finalRound ? "none" : "auto" },
     // thinking blocks are replayed verbatim; if a stored block no longer matches its
     // conversation (e.g. after a failed turn was repaired), drop it instead of failing
     thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } },
-    output_config: { effort: "high" },
+    output_config: { effort: spec.effort },
     // caches the system prompt, tools and history up to the newest message
     cache_control: { type: "ephemeral" },
     betas: ["thinking-binding-controls-2026-08-01"],
@@ -297,7 +340,7 @@ async function* claudeRound(client: Anthropic, stored: any[], finalRound: boolea
     if (event.type === "content_block_delta" && event.delta.type === "text_delta") yield { type: "text", delta: event.delta.text };
     else if (event.type === "content_block_start" && event.content_block.type === "tool_use") {
       const name = event.content_block.name;
-      yield { type: "status", text: isToolName(name) ? TOOL_STATUS[name] : "Looking that up" };
+      yield { type: "status", text: name === HAND_OVER ? "Thinking it through" : isToolName(name) ? TOOL_STATUS[name] : "Looking that up" };
     }
   }
   const msg = await stream.finalMessage();

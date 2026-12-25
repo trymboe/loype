@@ -37,7 +37,9 @@ See `.env.example`. Set them in Vercel (Project → Settings → Environment Var
 | `CRON_SECRET` | `openssl rand -hex 32` | **yes** |
 | `GARMIN_API_BASE_URL` | optional override if Garmin's data host differs | no |
 | `ANTHROPIC_API_KEY` | <https://platform.claude.com/settings/keys>; runs the Coach on Claude (set a monthly spend limit there) | **yes** |
-| `COACH_CLAUDE_MODEL` | optional; Claude model for the coach (default `claude-sonnet-5-5`) | no |
+| `COACH_CLAUDE_MODEL` | optional; senior Claude model for the coach's harder messages (default `claude-sonnet-5-5`) | no |
+| `COACH_FAST_MODEL` | optional; fast Claude model that answers everyday coach messages (default `claude-haiku-5-5`) | no |
+| `COACH_ROUTER` | optional; `off` sends every coach message to the senior model | no |
 | `OPENAI_API_KEY` | <https://platform.openai.com/api-keys>; the Coach's fallback when Claude fails, or its only model without an Anthropic key | **yes** |
 | `COACH_MODEL` | optional; OpenAI model for the coach's fallback (default `gpt-6-luna`) | no |
 | `ROUTING_VALHALLA_URL` | Valhalla server for the route planner (routing + elevation); defaults to the keyless FOSSGIS server `https://valhalla1.openstreetmap.de` | no |

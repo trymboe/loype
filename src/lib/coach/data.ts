@@ -5,7 +5,7 @@ import { fetchAll } from "../db/paginate";
 import type { Step, WorkoutType } from "../planning/types";
 import { strengthSnapshot } from "../strength/coach";
 import { memorySnapshot } from "./memory";
-import { renderSnapshot, weeklyTotals, type MetricPoint, type RouteRow, type RunRow, type SnapshotInput, type WorkoutRow } from "./format";
+import { renderFitness, renderSnapshot, weeklyTotals, type MetricPoint, type RouteRow, type RunRow, type SnapshotInput, type WorkoutRow } from "./format";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -106,31 +106,10 @@ export async function loadPlanWorkouts(db: SupabaseClient, planId: string, from:
   return (data ?? []) as any[];
 }
 
-/** Everything the coach sees at the start of a turn, rendered as text. */
-export async function buildSnapshot(db: SupabaseClient, userId: string, today: string, timezone: string): Promise<string> {
-  const [{ data: state }, plan, { count }, { data: first }, wellnessRes] = await Promise.all([
-    db.from("fitness_state").select("model_version, computed_at, output").eq("user_id", userId).maybeSingle(),
-    loadActivePlan(db, userId),
-    db.from("activities").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("sport", "running").is("duplicate_of", null),
-    db.from("activities").select("local_date").eq("user_id", userId).eq("sport", "running").is("duplicate_of", null).order("start_time").limit(1).maybeSingle(),
-    db.from("wellness_daily").select("calendar_date, metric, value").eq("user_id", userId).gte("calendar_date", addDaysIso(today, -7)).order("calendar_date"),
-  ]);
-  const runs = await loadRuns(db, userId, addDaysIso(today, -7 * 12), today);
-  const history = await loadMetricHistory(db, userId, ["vdot", "race_10k", "threshold_pace", "ctl"], state?.model_version ?? null, addDaysIso(today, -400));
-  let workouts: WorkoutRow[] = [];
-  let proposals: any[] = [];
-  if (plan) {
-    workouts = (await loadPlanWorkouts(db, plan.id, addDaysIso(today, -14), addDaysIso(today, 14))).map(toWorkoutRow);
-    const { data } = await db.from("adaptation_proposals").select("id, title, status, created_at, rule").eq("plan_id", plan.id).order("created_at", { ascending: false }).limit(6);
-    proposals = data ?? [];
-  }
-  const routes = await loadRoutes(db, userId);
-  const o = state?.output ?? null;
-  const input: SnapshotInput = {
-    today,
-    timezone,
-    profile: null,
-    fitness: o && {
+/** The fitness model's output trimmed to what the coach reads. */
+function fitnessView(o: any) {
+  return (
+    o && {
       asOf: o.asOf,
       estimate: o.estimate,
       threshold: o.threshold,
@@ -143,11 +122,48 @@ export async function buildSnapshot(db: SupabaseClient, userId: string, today: s
       efficiency: o.efficiency && { changePer30dPct: o.efficiency.changePer30dPct, points: o.efficiency.points ?? [], spanDays: o.efficiency.spanDays },
       longestRecentM: o.longestRecentM,
       bestEfforts: o.bestEfforts,
-    },
+    }
+  );
+}
+
+/** Everything the fitness model knows, with how the estimates moved: the get_fitness tool. */
+export async function loadFitnessDetail(db: SupabaseClient, userId: string, today: string): Promise<string> {
+  const { data: state } = await db.from("fitness_state").select("model_version, computed_at, output").eq("user_id", userId).maybeSingle();
+  const history = await loadMetricHistory(db, userId, ["vdot", "race_10k", "threshold_pace", "ctl"], state?.model_version ?? null, addDaysIso(today, -400));
+  return renderFitness({ today, fitness: fitnessView(state?.output ?? null), fitnessComputedAt: state?.computed_at ?? null, history });
+}
+
+/**
+ * What the coach sees at the start of a turn, rendered as text. Kept short
+ * (headline fitness, six weeks of volume, two weeks of runs, the plan a week
+ * either side); the coach fetches anything else with the read tools.
+ */
+export async function buildSnapshot(db: SupabaseClient, userId: string, today: string, timezone: string): Promise<string> {
+  const [{ data: state }, plan, { count }, { data: first }] = await Promise.all([
+    db.from("fitness_state").select("model_version, computed_at, output").eq("user_id", userId).maybeSingle(),
+    loadActivePlan(db, userId),
+    db.from("activities").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("sport", "running").is("duplicate_of", null),
+    db.from("activities").select("local_date").eq("user_id", userId).eq("sport", "running").is("duplicate_of", null).order("start_time").limit(1).maybeSingle(),
+  ]);
+  const runs = await loadRuns(db, userId, addDaysIso(today, -7 * 6), today);
+  let workouts: WorkoutRow[] = [];
+  let proposals: any[] = [];
+  if (plan) {
+    workouts = (await loadPlanWorkouts(db, plan.id, addDaysIso(today, -7), addDaysIso(today, 7))).map(toWorkoutRow);
+    const { data } = await db.from("adaptation_proposals").select("id, title, status, created_at, rule").eq("plan_id", plan.id).order("created_at", { ascending: false }).limit(6);
+    proposals = data ?? [];
+  }
+  const routes = await loadRoutes(db, userId);
+  const o = state?.output ?? null;
+  const input: SnapshotInput = {
+    today,
+    timezone,
+    profile: null,
+    fitness: fitnessView(o),
     fitnessComputedAt: state?.computed_at ?? null,
-    history,
-    weeks: weeklyTotals(runs, today, 12),
-    recentRuns: runs.slice(0, 12),
+    history: {},
+    weeks: weeklyTotals(runs, today, 6),
+    recentRuns: runs.filter((r) => r.date >= addDaysIso(today, -14)).slice(0, 10),
     totalRuns: count ?? 0,
     firstRunDate: first?.local_date ?? null,
     plan: plan && {
@@ -169,7 +185,6 @@ export async function buildSnapshot(db: SupabaseClient, userId: string, today: s
     workouts,
     proposals,
     routes,
-    wellness: (wellnessRes.data ?? []).map((w: any) => ({ date: w.calendar_date, metric: w.metric, value: w.value })),
   };
   // strength sits next to the running; never let it break the coach
   const strength = await strengthSnapshot(db, userId, today).catch(() => "");

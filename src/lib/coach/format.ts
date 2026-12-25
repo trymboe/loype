@@ -189,17 +189,78 @@ export interface SnapshotInput {
   workouts: WorkoutRow[];
   proposals: { id?: string; title: string; status: string; created_at: string; rule: string }[];
   routes?: RouteRow[];
-  wellness: { date: string; metric: string; value: number | null }[];
 }
 
-/** The athlete snapshot given to the coach at the start of every turn. */
+/** The athlete snapshot given to the coach at the start of every turn: short on purpose, the read tools fetch the rest. */
 export function renderSnapshot(s: SnapshotInput): string {
   const L: string[] = [];
   L.push(`Today is ${s.today} (${formatDay(s.today, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}), athlete's time zone ${s.timezone}.`);
   L.push(`Imported runs: ${s.totalRuns}${s.firstRunDate ? `, first on ${s.firstRunDate}` : ""}. Watch: Garmin vívoactive 5.`);
 
-  // fitness
-  L.push("", "## Fitness model (estimated; deterministic, documented in docs/ANALYTICS.md)");
+  // fitness: the headline numbers only
+  L.push("", "## Fitness model (estimated; get_fitness has paces, HR zones, race predictions, best efforts, evidence and how the estimates moved)");
+  const f = s.fitness;
+  if (!f) L.push("No fitness model output yet (not enough imported runs, or not computed).");
+  else {
+    const e = f.estimate;
+    if (e?.withheld) L.push(`VDOT: WITHHELD — ${e.reason}`);
+    else if (e) L.push(`VDOT ${e.vdot.toFixed(1)} (range ${e.lower.toFixed(1)}–${e.upper.toFixed(1)}, ${e.confidence} confidence), as of ${f.asOf}.`);
+    if (f.threshold) L.push(`Threshold pace ${formatPace(f.threshold.paceSPerKm)}/km${f.threshold.hr ? `, threshold HR ≈ ${f.threshold.hr} bpm` : ""}.`);
+    const ld = f.load?.at?.(-1);
+    if (ld) L.push(`Training load (calculated, Banister TRIMP): fitness/CTL ${ld.ctl.toFixed(0)}, fatigue/ATL ${ld.atl.toFixed(0)}, form/TSB ${ld.tsb.toFixed(0)} on ${ld.date}${f.rampRate != null ? `; CTL ramp ${f.rampRate.toFixed(1)}/week` : ""}.`);
+    if (f.longestRecentM) L.push(`Longest run in the last 8 weeks: ${km(f.longestRecentM)}.`);
+  }
+
+  // volume
+  L.push("", `## Weekly running volume (measured), oldest first (get_weekly_volume goes further back)`);
+  for (const w of s.weeks) L.push(weekLine(w, s.today));
+
+  L.push("", `## Runs in the last 14 days (newest first; get_runs / get_run_detail for more)`);
+  if (!s.recentRuns.length) L.push("No runs in the last 14 days.");
+  for (const r of s.recentRuns) L.push(runLine(r));
+
+  // plan
+  L.push("", "## Training plan");
+  if (!s.plan) L.push("No active plan. The athlete can create one on the Plan tab.");
+  else {
+    const g = s.plan.goal;
+    const target = g.targetTimeS ? `, target ${fmtTime(g.targetTimeS)}` : "";
+    const race = g.raceDate ? `, race on ${g.raceDate} (${daysBetween(s.today, g.raceDate)} days away)` : "";
+    L.push(`Goal: ${GOAL_LABEL[g.kind] ?? g.kind}${g.name ? ` "${g.name}"` : ""}${g.distanceM ? `, ${km(g.distanceM)}` : ""}${target}${race}${g.targetWeeklyKm ? `, target ${g.targetWeeklyKm} km/week` : ""}.`);
+    if (g.targetTimeS && g.distanceM) L.push(`Target pace ${formatPace(g.targetTimeS / (g.distanceM / 1000))}/km.`);
+    L.push(`Plan paces were set from VDOT ${s.plan.vdot?.toFixed(1) ?? "unknown"}${s.plan.racePace ? `, race pace ${formatPace(s.plan.racePace)}/km` : ""}. Created ${s.plan.createdAt.slice(0, 10)}.`);
+    const cfg = s.plan.config ?? {};
+    const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    if (cfg.runDays) L.push(`Run days: ${cfg.runDays.map((d: number) => DAYS[d]).join(", ")}${cfg.includeLongRuns ? (cfg.longRunDay != null ? `; long run ${DAYS[cfg.longRunDay]}` : "; long run day: best fit (planner picks)") : ""}${cfg.unavailableDays?.length ? `; unavailable ${cfg.unavailableDays.map((d: number) => DAYS[d]).join(", ")}` : ""}${cfg.maxWeeklyMinutes ? `; max ${cfg.maxWeeklyMinutes} min/week` : ""}; intervals ${cfg.includeIntervals ? "yes" : "no"}, long runs ${cfg.includeLongRuns ? "yes" : "no"}.`);
+    const cur = [...s.plan.weeks].reverse().find((w) => w.start <= s.today);
+    if (cur) L.push(`Current week ${cur.index + 1} of ${s.plan.weeks.length}: ${PHASE_LABEL[cur.phase] ?? cur.phase}, ~${cur.targetMinutes} min. ${cur.note}`);
+    L.push(`Phases: ${phaseRuns(s.plan.weeks)}.`);
+    for (const w of s.plan.warnings) L.push(`Plan warning: ${w}`);
+    const past = s.workouts.filter((w) => w.date < s.today && w.date >= addDaysIso(s.today, -7));
+    const next = s.workouts.filter((w) => w.date >= s.today && w.date <= addDaysIso(s.today, 7));
+    L.push("", "Last 7 days of the plan:");
+    if (!past.length) L.push("(none)");
+    for (const w of past) L.push(workoutLine(w));
+    L.push("", "Next 7 days of the plan (workout ids work with the plan tools; get_plan_workouts or get_plan_overview reach further):");
+    if (!next.length) L.push("(none)");
+    for (const w of next) L.push(workoutLine(w, true));
+    const pending = s.proposals.filter((p) => p.status === "pending");
+    if (pending.length) {
+      L.push("", "Plan-change proposals waiting for the athlete:");
+      for (const p of pending) L.push(`${p.created_at.slice(0, 10)} [${p.rule === "coach" ? "from coach" : `rule ${p.rule}`}] ${p.title} (proposal id ${p.id}; the athlete can accept or keep their plan, or ask you to)`);
+    }
+    const declined = s.proposals.filter((p) => p.status === "rejected" && p.id);
+    if (declined.length) L.push(`Recently declined proposals (can still be applied with respond_to_proposal if the athlete asks): ${declined.map((p) => `${p.title} (id ${p.id})`).join("; ")}.`);
+  }
+
+  L.push("", `## Elsewhere in the app`);
+  L.push(`${s.routes?.length ? `${s.routes.length} saved route${s.routes.length === 1 ? "" : "s"}` : "No saved routes"} (get_routes). Garmin wellness such as sleep, HRV and resting HR: get_wellness.`);
+  return L.join("\n");
+}
+
+/** Everything the fitness model knows, for get_fitness. */
+export function renderFitness(s: Pick<SnapshotInput, "today" | "fitness" | "fitnessComputedAt" | "history">): string {
+  const L: string[] = ["## Fitness model (estimated; deterministic, documented in docs/ANALYTICS.md)"];
   const f = s.fitness;
   if (!f) L.push("No fitness model output yet (not enough imported runs, or not computed).");
   else {
@@ -226,11 +287,9 @@ export function renderSnapshot(s: SnapshotInput): string {
     const be = f.bestEfforts?.last90 ?? [];
     if (be.length) L.push(`Best efforts, last 90 days (measured segments): ${be.slice(0, 6).map((b: any) => `${km(b.distanceM, b.distanceM % 1000 ? 2 : 0)} ${fmtTime(b.timeS)} on ${b.date}`).join("; ")}.`);
   }
-
-  // trends
   const trendKeys = ["vdot", "race_10k", "threshold_pace", "ctl"].filter((k) => s.history[k]?.length);
   if (trendKeys.length) {
-    L.push("", "## How the estimates moved (weekly retrospective snapshots; use get_metric_history for more)");
+    L.push("", "## How the estimates moved (weekly retrospective snapshots; get_metric_history for every point)");
     for (const k of trendKeys) {
       const pts = s.history[k];
       const at = (days: number) => valueAt(pts, addDaysIso(s.today, -days));
@@ -243,60 +302,6 @@ export function renderSnapshot(s: SnapshotInput): string {
       ] as const;
       L.push(`${k}: ${cells.map(([label, p]) => `${label} ${p ? formatMetric(k, p.value) : "–"}`).join(" · ")}`);
     }
-  }
-
-  // volume
-  L.push("", "## Weekly running volume (measured), oldest first");
-  for (const w of s.weeks) L.push(weekLine(w, s.today));
-
-  L.push("", `## Most recent runs (newest first; use get_runs / get_run_detail for more)`);
-  if (!s.recentRuns.length) L.push("No runs imported.");
-  for (const r of s.recentRuns) L.push(runLine(r));
-
-  // plan
-  L.push("", "## Training plan");
-  if (!s.plan) L.push("No active plan. The athlete can create one on the Plan tab.");
-  else {
-    const g = s.plan.goal;
-    const target = g.targetTimeS ? `, target ${fmtTime(g.targetTimeS)}` : "";
-    const race = g.raceDate ? `, race on ${g.raceDate} (${daysBetween(s.today, g.raceDate)} days away)` : "";
-    L.push(`Goal: ${GOAL_LABEL[g.kind] ?? g.kind}${g.name ? ` "${g.name}"` : ""}${g.distanceM ? `, ${km(g.distanceM)}` : ""}${target}${race}${g.targetWeeklyKm ? `, target ${g.targetWeeklyKm} km/week` : ""}.`);
-    if (g.targetTimeS && g.distanceM) L.push(`Target pace ${formatPace(g.targetTimeS / (g.distanceM / 1000))}/km.`);
-    L.push(`Plan paces were set from VDOT ${s.plan.vdot?.toFixed(1) ?? "unknown"}${s.plan.racePace ? `, race pace ${formatPace(s.plan.racePace)}/km` : ""}. Created ${s.plan.createdAt.slice(0, 10)}.`);
-    const cfg = s.plan.config ?? {};
-    const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-    if (cfg.runDays) L.push(`Run days: ${cfg.runDays.map((d: number) => DAYS[d]).join(", ")}${cfg.includeLongRuns ? (cfg.longRunDay != null ? `; long run ${DAYS[cfg.longRunDay]}` : "; long run day: best fit (planner picks)") : ""}${cfg.unavailableDays?.length ? `; unavailable ${cfg.unavailableDays.map((d: number) => DAYS[d]).join(", ")}` : ""}${cfg.maxWeeklyMinutes ? `; max ${cfg.maxWeeklyMinutes} min/week` : ""}; intervals ${cfg.includeIntervals ? "yes" : "no"}, long runs ${cfg.includeLongRuns ? "yes" : "no"}.`);
-    const cur = [...s.plan.weeks].reverse().find((w) => w.start <= s.today);
-    if (cur) L.push(`Current week ${cur.index + 1} of ${s.plan.weeks.length}: ${PHASE_LABEL[cur.phase] ?? cur.phase}, ~${cur.targetMinutes} min. ${cur.note}`);
-    L.push(`Phases: ${phaseRuns(s.plan.weeks)}.`);
-    for (const w of s.plan.warnings) L.push(`Plan warning: ${w}`);
-    const past = s.workouts.filter((w) => w.date < s.today && w.date >= addDaysIso(s.today, -14));
-    const next = s.workouts.filter((w) => w.date >= s.today && w.date <= addDaysIso(s.today, 14));
-    L.push("", "Last 14 days of the plan:");
-    if (!past.length) L.push("(none)");
-    for (const w of past) L.push(workoutLine(w));
-    L.push("", "Next 14 days of the plan (workout ids work with the plan tools; get_plan_workouts reaches further):");
-    if (!next.length) L.push("(none)");
-    for (const w of next) L.push(workoutLine(w, true));
-    if (s.proposals.length) {
-      L.push("", "Recent plan-change proposals:");
-      for (const p of s.proposals) L.push(`${p.created_at.slice(0, 10)} [${p.rule === "coach" ? "from coach" : `rule ${p.rule}`}] ${p.title}: ${p.status}${p.status === "pending" ? ` (proposal id ${p.id}; the athlete can accept or keep their plan, or ask you to)` : p.status === "rejected" && p.id ? ` (proposal id ${p.id}; declined, but can still be applied with respond_to_proposal if the athlete asks)` : ""}`);
-    }
-  }
-
-  // routes
-  L.push("", "## Saved routes (use get_routes for details)");
-  if (!s.routes?.length) L.push("No saved routes.");
-  else for (const r of s.routes) L.push(routeLine(r));
-
-  // wellness
-  L.push("", "## Wellness (measured by Garmin, last 7 days; supplementary only)");
-  const wl = s.wellness.filter((w) => w.value != null);
-  if (!wl.length) L.push("No wellness data synced.");
-  else {
-    const byDate = new Map<string, string[]>();
-    for (const w of wl) byDate.set(w.date, [...(byDate.get(w.date) ?? []), `${w.metric} ${w.metric === "sleep_seconds" ? formatDuration(w.value) : Math.round(w.value! * 10) / 10}`]);
-    for (const [d, v] of [...byDate].sort(([a], [b]) => a.localeCompare(b))) L.push(`${d}: ${v.join(", ")}`);
   }
   return L.join("\n");
 }

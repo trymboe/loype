@@ -15,6 +15,10 @@ export const env = {
   anthropicApiKey: () => process.env.ANTHROPIC_API_KEY || null,
   /** Claude model for the coach. */
   claudeModel: () => process.env.COACH_CLAUDE_MODEL || "claude-sonnet-5-5",
+  /** Fast, cheap Claude model that answers everyday coach messages and hands the hard ones to claudeModel. */
+  fastModel: () => process.env.COACH_FAST_MODEL || "claude-haiku-5-5",
+  /** COACH_ROUTER=off sends every message to claudeModel. */
+  coachRouter: () => process.env.COACH_ROUTER !== "off",
   /** OpenAI API key: the coach's fallback (or the only provider when there's no Anthropic key). */
   openaiApiKey: () => process.env.OPENAI_API_KEY || null,
   /** OpenAI model for the coach's fallback. */

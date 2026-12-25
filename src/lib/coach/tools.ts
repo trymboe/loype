@@ -16,7 +16,7 @@ import { routeFromActivity } from "../routes/from-activity";
 import { metricLine, routeLine, runLine, weekLine, weeklyTotals, workoutLine } from "./format";
 import { isStrengthTool, runStrengthTool, STRENGTH_TOOL_STATUS, STRENGTH_TOOLS, strengthSchemas, type StrengthUndo } from "./strength-tools";
 import { isMemoryTool, MEMORY_TOOL_STATUS, MEMORY_TOOLS, memorySchemas, runMemoryTool, type MemoryUndo } from "./memory";
-import { loadActivePlan, loadMetricHistory, loadPlanWorkouts, loadRoutes, loadRuns, toWorkoutRow } from "./data";
+import { loadActivePlan, loadFitnessDetail, loadMetricHistory, loadPlanWorkouts, loadRoutes, loadRuns, toWorkoutRow } from "./data";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -86,6 +86,7 @@ const planOp = z.object({
 
 const schemas = {
   get_runs: z.object({ from: DATE, to: DATE }),
+  get_fitness: z.object({}),
   get_run_detail: z.object({ activity_id: ID }),
   get_metric_history: z.object({ metric: z.enum(METRICS), from: DATE.nullable() }),
   get_weekly_volume: z.object({ weeks: z.number().int().min(1).max(104) }),
@@ -172,6 +173,7 @@ const fn = (name: ToolName, description: string, parameters: Record<string, unkn
 /** Tool definitions, in a fixed order so the prompt prefix stays cacheable. */
 export const TOOLS: OpenAI.Responses.FunctionTool[] = [
   fn("get_runs", "List the athlete's runs between two dates (inclusive), newest first, up to 400: distance, time, pace, HR, run type, efficiency, decoupling, load, RPE and data-quality flags.", obj({ from: date("first day"), to: date("last day") })),
+  fn("get_fitness", "The fitness model in full: VDOT with method, notes and evidence, threshold pace and HR, training paces, HR zones, race predictions, max and resting HR, training load, aerobic efficiency trend, best efforts of the last 90 days, and how VDOT, 10k prediction, threshold pace and CTL moved over the last year.", obj({})),
   fn("get_run_detail", "One run in detail: laps, per-km splits, HR zones, the planned workout it matched and how it went against the targets, best efforts, feedback.", obj({ activity_id: s("Run id") })),
   fn(
     "get_metric_history",
@@ -302,6 +304,7 @@ export const TOOLS: OpenAI.Responses.FunctionTool[] = [
 /** Short status shown in the chat while a tool runs. */
 export const TOOL_STATUS: Record<ToolName, string> = {
   get_runs: "Looking through your runs",
+  get_fitness: "Checking your fitness",
   get_run_detail: "Reading the run in detail",
   get_metric_history: "Checking how your estimates have moved",
   get_weekly_volume: "Adding up your weekly volume",
@@ -348,6 +351,8 @@ export async function runTool(name: string, rawInput: unknown, ctx: ToolContext)
       if (!runs.length) return `No runs between ${from} and ${to}.`;
       return [`${runs.length} run(s) between ${from} and ${to}:`, ...runs.map(runLine)].join("\n");
     }
+    case "get_fitness":
+      return loadFitnessDetail(ctx.db, ctx.userId, ctx.today);
     case "get_run_detail":
       return runDetail(ctx, input.activity_id);
     case "get_metric_history": {
