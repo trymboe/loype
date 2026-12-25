@@ -22,6 +22,7 @@ export async function GET() {
     race_courses: "id",
     shoes: "id",
     coach_checkins: "activity_id",
+    coach_memories: "id",
     custom_exercises: "id",
     strength_programs: "id",
     strength_routines: "id",

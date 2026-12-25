@@ -1,5 +1,5 @@
 import Link from "@/components/link";
-import { History, KeyRound, Plus } from "lucide-react";
+import { Brain, History, KeyRound, Plus } from "lucide-react";
 import { PageHeader } from "@/components/ui";
 import { CoachChat } from "@/components/coach/chat";
 import { createAdminClient, getSessionUser } from "@/lib/db/server";
@@ -36,6 +36,9 @@ export default async function CoachPage({ searchParams }: { searchParams: Promis
         subtitle={current?.title}
         action={
           <div className="flex shrink-0 gap-2">
+            <Link href="/coach/memory" className="btn btn-secondary btn-sm" aria-label="What the coach remembers">
+              <Brain size={16} />
+            </Link>
             {conversations.length > 0 && (
               <details className="group relative">
                 <summary className="btn btn-secondary btn-sm list-none [&::-webkit-details-marker]:hidden" aria-label="Past conversations">

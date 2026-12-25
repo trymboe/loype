@@ -33,7 +33,7 @@ export default async function DataPage() {
 
         <Card>
           <CardHeader title="Delete training data" />
-          <p className="mt-2 mb-4 text-sm leading-relaxed text-muted">Runs, wellness, estimates and plans. Profile and connections stay.</p>
+          <p className="mt-2 mb-4 text-sm leading-relaxed text-muted">Runs, wellness, estimates, plans and coach chats. Profile, coach memory and connections stay.</p>
           <DeleteForm scope="training" label="Delete training data" />
         </Card>
 

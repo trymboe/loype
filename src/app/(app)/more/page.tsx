@@ -1,5 +1,5 @@
 import Link from "@/components/link";
-import { BookOpen, CalendarDays, ChevronRight, Compass, Download, Dumbbell, Footprints, HeartPulse, KeyRound, Link2, LogOut, Map as MapIcon, Trash2, Upload } from "lucide-react";
+import { BookOpen, Brain, CalendarDays, ChevronRight, Compass, Download, Dumbbell, Footprints, HeartPulse, KeyRound, Link2, LogOut, Map as MapIcon, Trash2, Upload } from "lucide-react";
 import { IconTile, PageHeader } from "@/components/ui";
 import { createUserClient } from "@/lib/db/server";
 import { readModes } from "@/lib/strength/modes";
@@ -10,6 +10,7 @@ const ROWS = [
   { href: "/more/training", icon: Dumbbell, color: "var(--strength)", label: "Training types and units" },
   { href: "/more/integrations", icon: Link2, color: "var(--pace)", label: "Integrations" },
   { href: "/more/profile", icon: HeartPulse, color: "var(--hr)", label: "Athlete profile" },
+  { href: "/coach/memory", icon: Brain, color: "var(--accent)", label: "Coach memory" },
   { href: "/more/shoes", icon: Footprints, color: "var(--long)", label: "Shoes" },
   { href: "/more/password", icon: KeyRound, color: "var(--tempo)", label: "Password" },
   { href: "/more/calendar", icon: CalendarDays, color: "var(--accent)", label: "Calendar" },

@@ -5,12 +5,13 @@ import { RAW_BUCKET } from "../ingest/supabase-repo";
 export type DeleteScope = "training" | "everything";
 
 /**
- * Tables kept when only training data is deleted: who you are, the Garmin
- * connection (so a fresh import is one tap away) and the calendar link.
+ * Tables kept when only training data is deleted: who you are (profile and
+ * the coach's notes about you), the Garmin connection (so a fresh import is
+ * one tap away) and the calendar link.
  * Every other table with a user_id column is cleared, including ones added
  * after this was written (the database function discovers them).
  */
-export const KEEP_FOR_TRAINING = ["athlete_profile", "integrations", "calendar_feeds"];
+export const KEEP_FOR_TRAINING = ["athlete_profile", "coach_memories", "integrations", "calendar_feeds"];
 
 export const keepFor = (scope: DeleteScope) => (scope === "training" ? KEEP_FOR_TRAINING : []);
 

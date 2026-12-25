@@ -8,6 +8,7 @@ import { activePlan, refreshFutureWeeks, restoreVersion, undoPlanRestart } from 
 import { buildSnapshot } from "./data";
 import { cleanAnthropicBlocks, coachClients, normaliseAnthropic, normaliseOpenAI, primaryModel, providerOrder, replayable, toAnthropicMessages, type CoachClients, type Provider } from "./llm";
 import { undoStrength } from "./strength-tools";
+import { undoMemory } from "./memory";
 import { PROMPT_VERSION, SYSTEM_PROMPT } from "./prompt";
 import { isToolName, runTool, TOOL_STATUS, TOOLS, ToolInputError, type CoachAction, type ToolContext } from "./tools";
 
@@ -230,7 +231,7 @@ export async function* runCoachTurn(input: TurnInput, clients: CoachClients = co
     if (!final.calls.length) break;
 
     // tools run one after another: later calls may depend on earlier changes
-    const ctx: ToolContext = { db, userId, today, actions: [] };
+    const ctx: ToolContext = { db, userId, today, conversationId: conv.id, actions: [] };
     const outputs: { id: string; out: string; error: boolean }[] = [];
     for (const c of final.calls) {
       let out: string;
@@ -348,7 +349,8 @@ async function* openaiRound(client: OpenAI, stored: any[], finalRound: boolean, 
 /**
  * Undoes the plan changes the coach made in one reply: restores the plan
  * version from before the first change (and the settings, if they changed),
- * and removes sessions the coach added. Route and run changes stay.
+ * and removes sessions the coach added; strength and memory changes are put
+ * back too. Route and run changes stay.
  */
 export async function undoCoachActions(db: SupabaseClient, userId: string, messageIds: string[], today: string): Promise<{ undone: number } | { error: string }> {
   const { data: rows } = await db.from("coach_messages").select("id, actions, undone_at, seq, conversation_id").in("id", messageIds).eq("user_id", userId).order("seq");
@@ -357,7 +359,8 @@ export async function undoCoachActions(db: SupabaseClient, userId: string, messa
   const all = rows.flatMap((r: any) => (r.actions ?? []) as CoachAction[]);
   const actions = all.filter((a) => a.kind === "plan" && a.planId && a.versionBefore != null);
   const strength = all.filter((a) => a.kind === "strength" && a.strength);
-  if (!actions.length && !strength.length) return { error: "No plan changes to undo" };
+  const memory = all.filter((a) => a.kind === "memory" && a.memory);
+  if (!actions.length && !strength.length && !memory.length) return { error: "No changes to undo" };
   const byPlan = new Map<string, CoachAction>();
   for (const a of actions) if (!byPlan.has(a.planId!)) byPlan.set(a.planId!, a);
   for (const [planId, first] of byPlan) {
@@ -385,6 +388,7 @@ export async function undoCoachActions(db: SupabaseClient, userId: string, messa
   }
   // after the runs: a changed strength focus fits both kinds of training together again
   if (strength.length) await undoStrength(db, userId, strength.map((a) => a.strength!), today);
+  if (memory.length) await undoMemory(db, userId, memory.map((a) => a.memory!));
   await db.from("coach_messages").update({ undone_at: new Date().toISOString() }).in("id", rows.map((r: any) => r.id));
-  return { undone: actions.length + strength.length };
+  return { undone: actions.length + strength.length + memory.length };
 }

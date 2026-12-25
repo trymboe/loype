@@ -32,7 +32,7 @@ function fakeStorage(paths: string[], opts: { failRemove?: boolean } = {}) {
 describe("data deletion", () => {
   it("keeps profile, Garmin connection and calendar link only for a training-data delete", () => {
     expect(keepFor("training")).toEqual(KEEP_FOR_TRAINING);
-    expect(KEEP_FOR_TRAINING).toEqual(["athlete_profile", "integrations", "calendar_feeds"]);
+    expect(KEEP_FOR_TRAINING).toEqual(["athlete_profile", "coach_memories", "integrations", "calendar_feeds"]);
     expect(keepFor("everything")).toEqual([]);
   });
 
