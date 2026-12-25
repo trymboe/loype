@@ -193,6 +193,8 @@ export async function* runCoachTurn(input: TurnInput, clients: CoachClients = co
   stored.push(userItem);
   if (!sameModel) await db.from("coach_conversations").update({ prompt_version: PROMPT_VERSION, model: pinned }).eq("id", conv.id);
 
+  /** providers that failed during this turn, so a final error can name them all */
+  const failures: ProviderFailure[] = [];
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const last = round === MAX_ROUNDS - 1;
     let final: RoundResult | null = null;
@@ -215,7 +217,8 @@ export async function* runCoachTurn(input: TurnInput, clients: CoachClients = co
         }
       } catch (err) {
         const next = nextProvider(order, provider);
-        if (emitted || !next) throw err;
+        failures.push({ provider, error: err });
+        if (emitted || !next) throw failures.length > 1 ? new CoachProvidersFailed(failures) : err;
         console.warn(`coach: ${provider} request failed, falling back to ${next}:`, err instanceof Error ? err.message : err);
         provider = next;
       }
@@ -255,6 +258,19 @@ export async function* runCoachTurn(input: TurnInput, clients: CoachClients = co
 
   await db.from("coach_conversations").update({ updated_at: new Date().toISOString() }).eq("id", conv.id);
   yield { type: "done" };
+}
+
+export interface ProviderFailure {
+  provider: Provider;
+  error: unknown;
+}
+
+/** Every provider failed on the same turn (Claude first, then the OpenAI fallback). */
+export class CoachProvidersFailed extends Error {
+  constructor(readonly failures: ProviderFailure[]) {
+    super(failures.map((f) => `${f.provider}: ${f.error instanceof Error ? f.error.message : String(f.error)}`).join("; "));
+    this.name = "CoachProvidersFailed";
+  }
 }
 
 const nextProvider = (order: Provider[], p: Provider): Provider | null => order[order.indexOf(p) + 1] ?? null;

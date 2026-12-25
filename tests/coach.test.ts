@@ -629,6 +629,20 @@ describe("coach on Claude", async () => {
     expect(JSON.stringify(msgs)).not.toMatch(/enc-|reasoning/);
   });
 
+  it("names both accounts when Claude and the OpenAI fallback are both out of credit", async () => {
+    const { friendly } = await import("@/lib/coach/errors");
+    const { CoachProvidersFailed } = await import("@/lib/coach/service");
+    const db = seed();
+    const claude = fakeClaude([{ fail: "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits." }]);
+    const openai = { responses: { stream: () => { throw new Error("You have no credits remaining. Add credits to continue using the API."); } } };
+    const err = await turn(db, { anthropic: claude, openai }, "Hi").catch((e) => e);
+    expect(err).toBeInstanceOf(CoachProvidersFailed);
+    expect(err.failures.map((f: any) => f.provider)).toEqual(["anthropic", "openai"]);
+    expect(friendly(err)).toMatch(/both AI accounts are out of credit\. Top up Anthropic \(Claude\) at platform\.claude\.com\/settings\/billing or OpenAI at platform\.openai\.com/);
+    // one out of credit, the other failing for another reason
+    expect(friendly(new CoachProvidersFailed([{ provider: "anthropic", error: err.failures[0].error }, { provider: "openai", error: new Error("boom") }]))).toMatch(/^Anthropic \(Claude\) is out of credit .*fallback failed too: Something went wrong/);
+  });
+
   it("falls back to OpenAI when Claude declines", async () => {
     const db = seed();
     const openai = fakeClient([[{ type: "text", text: "Here you go." }]]);
