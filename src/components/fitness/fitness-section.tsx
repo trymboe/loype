@@ -117,7 +117,7 @@ export function FitnessSection({ out, history }: { out: CompactOutput; history: 
                 <tbody>
                   {out.hrZones.map((z) => (
                     <tr key={z.zone} className="border-t border-[var(--hairline)] first:border-0">
-                      <td className="w-10 py-2"><span className="inline-block size-2 rounded-full" style={{ background: ZONE_DOT[z.zone] }} /> <span className="text-muted">{z.zone}</span></td>
+                      <td className="w-12 py-2"><span className="inline-block size-2 rounded-full" style={{ background: ZONE_DOT[z.zone] }} /> <span className="text-muted">I-{z.zone}</span></td>
                       <td className="py-2">{z.label}</td>
                       <td className="py-2 text-right font-medium">
                         {z.minBpm}–{z.maxBpm}
@@ -127,10 +127,10 @@ export function FitnessSection({ out, history }: { out: CompactOutput; history: 
                 </tbody>
               </table>
             ) : (
-              <p className="text-sm text-muted">Needs max and resting HR.</p>
+              <p className="text-sm text-muted">Needs max HR.</p>
             )}
             <p className="mt-2 text-[0.6875rem] text-muted">
-              Max {p.maxHr?.value ?? "–"} · resting {p.restHr?.value ?? "–"} · <Link href="/more/profile" className="underline">Change</Link>
+              Olympiatoppen scale, % of max HR {p.maxHr?.value ?? "–"} · <Link href="/more/profile" className="underline">Change</Link>
             </p>
           </div>
           <div>

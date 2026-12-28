@@ -8,6 +8,7 @@ import { retrospectiveDates, runModel, snapshotsFrom, type ModelInput, type Mode
 import { isStrengthType } from "../integrations/garmin/summary";
 import { MODEL_VERSION, type RunClass, type RunRecord } from "../analytics/fitness/scoring";
 import { PACE_BASIS_VERSION } from "../analytics/fitness/estimate";
+import { HR_ZONES_VERSION } from "../analytics/fitness/physiology";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -147,7 +148,7 @@ export async function recomputeFitness(db: SupabaseClient, userId: string, asOf:
   };
 
   const fingerprint = createHash("sha256")
-    .update(JSON.stringify({ v: MODEL_VERSION, pb: PACE_BASIS_VERSION, f: FEATURES_VERSION, asOf, profile, runs: runs.map((r) => [r.id, r.date, !!r.features, r.classificationOverride, r.usableForFitness, !!r.plannedTimeTrial]), w: wellness.length, wl: wellness.at(-1), o: otherActs.length, ...(strengthActs.length ? { s: strengthActs.map((l) => [l.id, l.date, l.durationS, l.avgHr, l.rpe]) } : {}) }))
+    .update(JSON.stringify({ v: MODEL_VERSION, z: HR_ZONES_VERSION, pb: PACE_BASIS_VERSION, f: FEATURES_VERSION, asOf, profile, runs: runs.map((r) => [r.id, r.date, !!r.features, r.classificationOverride, r.usableForFitness, !!r.plannedTimeTrial]), w: wellness.length, wl: wellness.at(-1), o: otherActs.length, ...(strengthActs.length ? { s: strengthActs.map((l) => [l.id, l.date, l.durationS, l.avgHr, l.rpe]) } : {}) }))
     .digest("hex");
   const { data: state } = await db.from("fitness_state").select("inputs_fingerprint").eq("user_id", userId).maybeSingle();
   if (state?.inputs_fingerprint === fingerprint && pending === 0) return { status: "up_to_date", featuresComputed: computed, featuresPending: 0 };

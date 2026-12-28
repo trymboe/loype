@@ -418,12 +418,12 @@ export function thresholdFrom(est: Extract<FitnessEstimate, { withheld: false }>
   const t = trainingPaces(paceBasis(est)).find((z) => z.key === "threshold")!;
   const lo = trainingPaces(est.lower).find((z) => z.key === "threshold")!;
   const hi = trainingPaces(est.upper).find((z) => z.key === "threshold")!;
-  const hr = p.maxHr && p.restHr ? Math.round(p.restHr.value + 0.88 * (p.maxHr.value - p.restHr.value)) : null;
+  const hr = p.maxHr ? Math.round(0.88 * p.maxHr.value) : null;
   return {
     paceSPerKm: Math.round((t.fastSPerKm + t.slowSPerKm) / 2),
     paceRange: [Math.round(hi.fastSPerKm), Math.round(lo.slowSPerKm)],
     hr,
-    hrNote: hr ? "88 % of heart-rate reserve (Karvonen); a lab or field threshold test would pin it down" : null,
+    hrNote: hr ? "88 % of max HR, low in Olympiatoppen's I-4 (87–92 %); a lab or field threshold test would pin it down" : null,
   };
 }
 

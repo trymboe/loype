@@ -738,7 +738,7 @@ async function runDetail(ctx: ToolContext, id: string): Promise<string> {
   if (score) {
     if (score.classification_reasons?.length) L.push(`Why it was classified that way: ${score.classification_reasons.join("; ")}`);
     if (score.intensity != null) L.push(`Intensity: ${Math.round(score.intensity * 100)} % of HR reserve over the steady part.`);
-    if (score.zone_seconds?.length) L.push(`Time in HR zones 1–5: ${score.zone_seconds.map((s: number) => formatDuration(s)).join(" / ")}`);
+    if (score.zone_seconds?.length) L.push(`Time in HR zones (Olympiatoppen): ${score.zone_seconds.map((s: number, i: number) => `${i === 0 ? "below I-1" : `I-${i}`} ${formatDuration(s)}`).join(", ")}`);
   }
   const f = feats?.features;
   if (f) {

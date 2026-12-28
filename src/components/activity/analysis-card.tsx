@@ -87,16 +87,16 @@ export function AnalysisCard({ activityId, score, features, override }: { activi
 
       {zones && zoneTotal > 0 && (
         <div className="mt-5">
-          <p className="label mb-2">Time in heart-rate zones</p>
+          <p className="label mb-2">Time in heart-rate zones (Olympiatoppen)</p>
           <div className="flex h-2.5 gap-[2px] overflow-hidden rounded-full">
-            {zones.map((s, i) => (s > 0 ? <div key={i} style={{ width: `${(s / zoneTotal) * 100}%`, background: ZONE_COLORS[i] }} title={`${i === 0 ? "Below Z1" : `Z${i}`}: ${formatDuration(s)}`} /> : null))}
+            {zones.map((s, i) => (s > 0 ? <div key={i} style={{ width: `${(s / zoneTotal) * 100}%`, background: ZONE_COLORS[i] }} title={`${i === 0 ? "Below I-1" : `I-${i}`}: ${formatDuration(s)}`} /> : null))}
           </div>
           <div className="tabular mt-2 flex flex-wrap gap-x-3.5 gap-y-1 text-[0.6875rem] text-muted">
             {zones.map((s, i) =>
               s > 0 ? (
                 <span key={i} className="inline-flex items-center gap-1">
                   <span className="size-1.5 rounded-full" style={{ background: ZONE_COLORS[i] }} />
-                  {i === 0 ? "<Z1" : `Z${i}`} <span className="text-fg-2">{formatDuration(s)}</span>
+                  {i === 0 ? "<I-1" : `I-${i}`} <span className="text-fg-2">{formatDuration(s)}</span>
                 </span>
               ) : null,
             )}

@@ -122,17 +122,27 @@ export interface HrZone {
   maxBpm: number;
 }
 
-/** Karvonen (heart-rate-reserve) zones: 50–60, 60–70, 70–80, 80–90, 90–100 %. */
+/**
+ * Heart-rate zones follow Olympiatoppen's intensity scale (2024 edition), the
+ * Norwegian Olympic Training Centre's I-1 to I-5, set as % of max HR:
+ * I-1 55–72, I-2 72–82, I-3 82–87, I-4 87–92, I-5 92–100 %. I-6 to I-8 are
+ * anaerobic and sprint work, which heart rate is too slow to steer, so they
+ * have no HR range. Resting HR isn't needed. Changing this changes stored
+ * zone time, so bump HR_ZONES_VERSION to re-score every run.
+ * Source: https://olt-skala.nif.no/en
+ */
+export const HR_ZONES_VERSION = "olt-2024";
+export const OLT_ZONE_BOUNDS = [0.55, 0.72, 0.82, 0.87, 0.92] as const;
+const OLT_LABELS = ["Very light", "Light", "Moderate", "Hard", "Very hard"];
+
 export function hrZones(p: Physiology): HrZone[] | null {
-  if (!p.maxHr || !p.restHr) return null;
-  const r = p.restHr.value;
-  const span = p.maxHr.value - r;
-  const at = (f: number) => Math.round(r + f * span);
-  const labels = ["Recovery", "Easy aerobic", "Steady", "Threshold", "VO2max"];
-  return [0.5, 0.6, 0.7, 0.8, 0.9].map((f, i) => ({
+  if (!p.maxHr) return null;
+  const max = p.maxHr.value;
+  const at = (f: number) => Math.round(f * max);
+  return OLT_ZONE_BOUNDS.map((f, i) => ({
     zone: (i + 1) as HrZone["zone"],
-    label: labels[i],
+    label: OLT_LABELS[i],
     minBpm: at(f),
-    maxBpm: i === 4 ? p.maxHr!.value : at(f + 0.1) - 1,
+    maxBpm: i === 4 ? max : at(OLT_ZONE_BOUNDS[i + 1]) - 1,
   }));
 }
