@@ -110,6 +110,23 @@ export function retarget(steps: Step[], ctx: TargetContext): Step[] {
   return steps.map((s) => (s.kind === "repeat" ? { ...s, steps: retarget(s.steps, ctx) } : { ...s, target: target(s.target.zone, ctx) }));
 }
 
+/**
+ * New heart-rate targets after the HR zones changed (a new max HR, or a new
+ * zone model), keeping everything else: paces, including ones you set
+ * yourself, durations and notes. Only the HR part of the label changes.
+ */
+export function retargetHr(steps: Step[], ctx: TargetContext): Step[] {
+  return steps.map((s) => {
+    if (s.kind === "repeat") return { ...s, steps: retargetHr(s.steps, ctx) };
+    const t = target(s.target.zone, ctx);
+    const hr = t.hrMin != null && t.hrMax != null && s.target.zone !== "race" ? `HR ${t.hrMin}–${t.hrMax}` : null;
+    let label = s.target.label.split(" · ").filter((p) => !/^HR \d+–\d+$/.test(p));
+    if (hr) label = [...label.filter((p) => !/^\(.*\)$/.test(p)), hr];
+    else if (label.length === 1 && s.target.paceFast == null) label = t.label.split(" · ");
+    return { ...s, target: { ...s.target, hrMin: t.hrMin, hrMax: t.hrMax, label: label.join(" · ") } };
+  });
+}
+
 function easyInstead(w: AdaptWorkout, minutes: number, ctx: TargetContext, why: string): WorkoutFields {
   const b = buildWorkout({ type: "easy", minutes }, ctx);
   return { type: b.type, title: b.title, objective: b.objective, why, steps: b.steps, durationS: stepsDuration(b.steps), distanceM: stepsDistance(b.steps) };

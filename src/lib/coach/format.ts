@@ -275,7 +275,7 @@ export function renderFitness(s: Pick<SnapshotInput, "today" | "fitness" | "fitn
     }
     if (f.threshold) L.push(`Threshold pace ${formatPace(f.threshold.paceSPerKm)}/km (range ${formatPace(f.threshold.paceRange[0])}–${formatPace(f.threshold.paceRange[1])})${f.threshold.hr ? `, threshold HR ≈ ${f.threshold.hr} bpm (${f.threshold.hrNote})` : ""}.`);
     if (f.paceZones?.length) L.push(`Training paces (calculated from VDOT): ${f.paceZones.map((z: any) => `${z.label} ${formatPace(z.fastSPerKm)}–${formatPace(z.slowSPerKm)}/km`).join("; ")}.`);
-    if (f.hrZones?.length) L.push(`HR zones (Karvonen): ${f.hrZones.map((z: any) => `Z${z.zone} ${z.label} ${z.minBpm}–${z.maxBpm}`).join("; ")}.`);
+    if (f.hrZones?.length) L.push(`HR zones (Olympiatoppen, % of max HR): ${f.hrZones.map((z: any) => `I-${z.zone} ${z.label} ${z.minBpm}–${z.maxBpm}`).join("; ")}.`);
     if (f.predictions?.length)
       L.push(`Race predictions (estimated): ${f.predictions.map((p: any) => `${p.label} ${fmtTime(p.timeS)} (${fmtTime(p.fastS)}–${fmtTime(p.slowS)}, ${p.confidence}${p.note ? `; ${p.note}` : ""})`).join("; ")}.`);
     const ph = f.physiology;

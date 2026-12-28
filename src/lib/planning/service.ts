@@ -9,7 +9,7 @@ import { liftAround } from "../strength/lift-days";
 import { buildBaseline } from "./baseline";
 import { SPIKE_MAX, TT_WHY, distanceKey, generatePlan, goalDistance, raceLabelFor } from "./generator";
 import { assessExecution, matchRuns } from "./match";
-import { proposeAdaptations, retarget, type AdaptWorkout, type Change } from "./adapt";
+import { proposeAdaptations, retarget, retargetHr, type AdaptWorkout, type Change } from "./adapt";
 import { buildWorkout, finalize, stepsDistance, stepsDuration, type TargetContext, type WorkoutSpec } from "./workouts";
 import { editIssues, hardSeconds, rebuildSteps, titleFor, type EditableStep } from "./edit-steps";
 import { HARD_TYPES, PLANNER_VERSION, WORKOUT_LABEL, isHard, type Baseline, type Goal, type LiftAround, type PlanConfig, type PlanWeek, type PlannedWorkout, type Step, type WorkoutType } from "./types";
@@ -209,7 +209,8 @@ export function planContext(plan: any): TargetContext {
 /**
  * Keeps the plan in step with what actually happened: links new runs to
  * planned workouts, records execution, marks missed sessions, and creates
- * adaptation proposals. Never changes a workout by itself.
+ * adaptation proposals. Never changes a workout's content by itself; only its
+ * HR targets follow when the HR zones change.
  */
 export async function runPlanMaintenance(db: SupabaseClient, userId: string, today: string) {
   const plan = await activePlan(db, userId);
@@ -261,13 +262,16 @@ export async function runPlanMaintenance(db: SupabaseClient, userId: string, tod
     for (const w of ws) if (result.missed.includes(w.id)) w.status = "missed";
   }
 
-  // 2. weekly refresh from what you actually ran
-  if (await refreshFutureWeeks(db, userId, plan, today)) {
+  // 2. HR targets follow the current HR zones (new max HR, or a new zone model)
+  const { data: state } = await db.from("fitness_state").select("output").eq("user_id", userId).maybeSingle();
+  const hrChanged = await syncHrZones(db, userId, plan, ws, state?.output?.hrZones ?? null, today);
+
+  // 3. weekly refresh from what you actually ran
+  if ((await refreshFutureWeeks(db, userId, plan, today)) || hrChanged) {
     ws = await fetchAll<any>((from, to) => db.from("planned_workouts").select("*").eq("plan_id", plan.id).order("date").range(from, to));
   }
 
-  // 3. proposals
-  const { data: state } = await db.from("fitness_state").select("output").eq("user_id", userId).maybeSingle();
+  // 4. proposals
   const est = state?.output?.estimate;
   const { data: existing } = await db.from("adaptation_proposals").select("id, rule, key, status, changes").eq("plan_id", plan.id);
   // pending proposals that now touch the past are out of date
@@ -309,6 +313,34 @@ export async function runPlanMaintenance(db: SupabaseClient, userId: string, tod
   }
   const timeTrials = result.matches.filter((m) => ws.find((w) => w.id === m.workoutId)?.type === "time_trial").length;
   return { status: "ok" as const, matched: result.matches.length, missed: result.missed.length, proposals: proposals.length, timeTrials };
+}
+
+/**
+ * When the HR zones change (you set a new max HR, or the zone model changed),
+ * the plan's zones and the HR targets of every coming workout follow at once:
+ * paces, durations and your own edits stay. Unlike a pace change this needs no
+ * proposal, since it doesn't make any session harder, only re-expresses the
+ * same effort in beats per minute. Versioned, so it can be undone from History.
+ */
+export async function syncHrZones(db: SupabaseClient, userId: string, plan: any, ws: any[], zones: Baseline["hrZones"], today: string): Promise<boolean> {
+  const current = (plan.baseline as Baseline).hrZones ?? null;
+  if (!zones || JSON.stringify(current) === JSON.stringify(zones)) return false;
+  const baseline = { ...plan.baseline, hrZones: zones };
+  await check(db.from("training_plans").update({ baseline }).eq("id", plan.id));
+  plan.baseline = baseline;
+  const ctx = planContext(plan);
+  let n = 0;
+  for (const w of ws) {
+    if (w.date < today || w.status !== "planned" || ["rest", "time_trial"].includes(w.type)) continue;
+    const steps = retargetHr(w.steps, ctx);
+    const why = typeof w.why === "string" && zones[1] ? w.why.replace(/heart rate under \d+/, `heart rate under ${zones[1].maxBpm}`) : w.why;
+    if (JSON.stringify(steps) === JSON.stringify(w.steps) && why === w.why) continue;
+    await check(db.from("planned_workouts").update({ steps, why }).eq("id", w.id));
+    Object.assign(w, { steps, why });
+    n++;
+  }
+  await snapshot(db, userId, plan.id, `Heart-rate targets updated to your current zones (${n} workout${n === 1 ? "" : "s"})`, "adaptation");
+  return true;
 }
 
 /**

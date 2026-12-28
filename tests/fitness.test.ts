@@ -95,7 +95,19 @@ describe("physiology", () => {
     const p = derivePhysiology("2026-10-30", null, runs, wellness);
     expect(p.maxHr).toMatchObject({ value: 186, source: "observed" });
     expect(p.restHr).toMatchObject({ value: 53, source: "overnight_proxy" });
-    expect(hrZones(p)![1]).toMatchObject({ zone: 2, minBpm: 53 + Math.round(0.6 * 133) });
+    expect(hrZones(p)![1]).toMatchObject({ zone: 2, minBpm: Math.round(0.72 * 186), maxBpm: Math.round(0.82 * 186) - 1 });
+  });
+
+  it("uses Olympiatoppen's I-1 to I-5 as % of max HR, without needing resting HR", () => {
+    const p = derivePhysiology("2026-10-30", { max_hr: 200, max_hr_source: "manual", resting_hr: null, resting_hr_source: null, birth_year: null, sex: null }, [], []);
+    expect(p.restHr).toBeNull();
+    expect(hrZones(p)!.map((z) => [z.minBpm, z.maxBpm])).toEqual([
+      [110, 143],
+      [144, 163],
+      [164, 173],
+      [174, 183],
+      [184, 200],
+    ]);
   });
 
   it("prefers values the athlete entered", () => {
