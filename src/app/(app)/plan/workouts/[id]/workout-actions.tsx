@@ -9,10 +9,17 @@ const btn = "btn btn-secondary btn-sm";
 export function WorkoutActions({ id, date, today, locked, status, type }: { id: string; date: string; today: string; locked: boolean; status: string; type: string }) {
   const [state, action, pending] = useActionState<EditState, FormData>(editWorkoutAction, {});
   const [moveTo, setMoveTo] = useState(date);
-  const Op = ({ op, children }: { op: string; children: React.ReactNode }) => (
-    <SubmitButton name="op" value={op} disabled={pending} className={btn}>
-      {children}
-    </SubmitButton>
+  // One form per button with the op in a hidden input: React can leave the
+  // tapped button's name/value out of the FormData, which reached the server
+  // as "Unknown action".
+  const op = (value: string, label: string) => (
+    <form key={value} action={action}>
+      <input type="hidden" name="id" value={id} />
+      <input type="hidden" name="op" value={value} />
+      <SubmitButton disabled={pending} className={btn}>
+        {label}
+      </SubmitButton>
+    </form>
   );
   return (
     <section className="card rise space-y-4 p-5">
@@ -37,13 +44,12 @@ export function WorkoutActions({ id, date, today, locked, status, type }: { id: 
           </ul>
         )}
       </form>
-      <form action={action} className="flex flex-wrap gap-2">
-        <input type="hidden" name="id" value={id} />
-        {status === "skipped" ? <Op op="unskip">Restore</Op> : <Op op="skip">Skip</Op>}
-        {type !== "easy" && type !== "rest" && type !== "race" && <Op op="easy">Make it easy</Op>}
-        {type !== "rest" && type !== "race" && <Op op="rest">Make it rest</Op>}
-        <Op op={locked ? "unlock" : "lock"}>{locked ? "Unlock" : "Lock"}</Op>
-      </form>
+      <div className="flex flex-wrap gap-2">
+        {status === "skipped" ? op("unskip", "Restore") : op("skip", "Skip")}
+        {type !== "easy" && type !== "rest" && type !== "race" && op("easy", "Make it easy")}
+        {type !== "rest" && type !== "race" && op("rest", "Make it rest")}
+        {locked ? op("unlock", "Unlock") : op("lock", "Lock")}
+      </div>
       {state.error && <p className="text-sm text-danger">{state.error}</p>}
       {state.ok && <p className="text-sm font-medium text-good">Saved.</p>}
     </section>
