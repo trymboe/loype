@@ -43,24 +43,30 @@ export function WatchCard({ id, sync, connected, sendable, thresholdMissing }: {
           {sync?.target_mode === "HR" && thresholdMissing && (
             <p className="text-xs leading-snug text-warn">Sent with heart-rate targets: Intervals.icu has no Run threshold pace.</p>
           )}
-          <form action={action} className="flex flex-wrap gap-2">
-            <input type="hidden" name="id" value={id} />
+          {/* one form per button, op in a hidden input: the tapped button's name/value can be dropped */}
+          <div className="flex flex-wrap gap-2">
             {sendable && (
-              <SubmitButton name="op" value="send" disabled={pending} className="btn btn-secondary btn-sm">
-                {pending ? "Sending…" : sync && sync.state !== "removed" ? "Send again" : "Send now"}
-              </SubmitButton>
+              <OpForm action={action} id={id} op="send">
+                <SubmitButton disabled={pending} className="btn btn-secondary btn-sm">
+                  {pending ? "Sending…" : sync && sync.state !== "removed" ? "Send again" : "Send now"}
+                </SubmitButton>
+              </OpForm>
             )}
             {delivered && sync.state !== "on_watch" && (
-              <SubmitButton name="op" value="confirm" disabled={pending} className="btn btn-secondary btn-sm">
-                I see it on my watch
-              </SubmitButton>
+              <OpForm action={action} id={id} op="confirm">
+                <SubmitButton disabled={pending} className="btn btn-secondary btn-sm">
+                  I see it on my watch
+                </SubmitButton>
+              </OpForm>
             )}
             {sync?.state === "on_watch" && (
-              <SubmitButton name="op" value="unconfirm" disabled={pending} className="btn btn-secondary btn-sm">
-                It&apos;s not there
-              </SubmitButton>
+              <OpForm action={action} id={id} op="unconfirm">
+                <SubmitButton disabled={pending} className="btn btn-secondary btn-sm">
+                  It&apos;s not there
+                </SubmitButton>
+              </OpForm>
             )}
-          </form>
+          </div>
         </>
       ) : (
         <a href="/more/integrations" className="btn btn-secondary btn-sm">
@@ -76,5 +82,15 @@ export function WatchCard({ id, sync, connected, sendable, thresholdMissing }: {
       {state.error && <p className="text-sm text-danger">{state.error}</p>}
       {state.ok && <p className="text-sm font-medium text-good">Updated.</p>}
     </section>
+  );
+}
+
+function OpForm({ action, id, op, children }: { action: (form: FormData) => void; id: string; op: string; children: React.ReactNode }) {
+  return (
+    <form action={action}>
+      <input type="hidden" name="id" value={id} />
+      <input type="hidden" name="op" value={op} />
+      {children}
+    </form>
   );
 }

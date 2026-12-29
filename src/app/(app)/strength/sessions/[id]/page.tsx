@@ -197,7 +197,8 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
         )}
         <form action={editSessionAction} className="flex gap-2">
           <input type="hidden" name="id" value={s.id} />
-          <SubmitButton name="op" value={s.status === "skipped" ? "unskip" : "skip"} className="btn btn-secondary flex-1">
+          <input type="hidden" name="op" value={s.status === "skipped" ? "unskip" : "skip"} />
+          <SubmitButton className="btn btn-secondary flex-1">
             {s.status === "skipped" ? "Put back on the plan" : "Skip this session"}
           </SubmitButton>
         </form>
@@ -211,7 +212,8 @@ function DeleteForm({ id, label }: { id: string; label: string }) {
   return (
     <form action={editSessionAction} className="pt-2 text-center">
       <input type="hidden" name="id" value={id} />
-      <SubmitButton name="op" value="delete" className="text-sm font-medium text-danger">
+      <input type="hidden" name="op" value="delete" />
+      <SubmitButton className="text-sm font-medium text-danger">
         {label}
       </SubmitButton>
     </form>
